@@ -12,6 +12,7 @@ mod model;
 mod server;
 #[cfg(windows)]
 mod tray;
+mod update;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -49,7 +50,20 @@ fn main() {
 
     // Une seule instance : si le port est pris, on ouvre juste l'éditeur de celle qui tourne.
     let addr = SocketAddr::from(([0, 0, 0, 0], app.port));
-    let listener = match std::net::TcpListener::bind(addr) {
+    let after_update = std::env::args().any(|a| a == "--after-update");
+    if after_update {
+        std::thread::spawn(update::cleanup);
+    }
+    // Après une mise à jour, l'ancienne version libère le port dans la seconde.
+    let mut bound = std::net::TcpListener::bind(addr);
+    for _ in 0..(if after_update { 60 } else { 0 }) {
+        if !matches!(&bound, Err(e) if e.kind() == std::io::ErrorKind::AddrInUse) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        bound = std::net::TcpListener::bind(addr);
+    }
+    let listener = match bound {
         Ok(l) => l,
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
             tracing::warn!("port {} déjà utilisé : Padeck tourne sans doute déjà", app.port);
@@ -62,7 +76,7 @@ fn main() {
         }
     };
     listener.set_nonblocking(true).expect("nonblocking");
-    tracing::info!("Padeck {} — données {} — client {}", env!("CARGO_PKG_VERSION"), dir.display(), format!("http://{}:{}/", app::lan_ip(), app.port));
+    tracing::info!("Padeck {} — données {} — client {}", update::current(), dir.display(), format!("http://{}:{}/", app::lan_ip(), app.port));
 
     let rt = tokio::runtime::Runtime::new().expect("runtime");
     if let Some(rx) = app.dc_rx.lock().ok().and_then(|mut r| r.take()) {
@@ -87,5 +101,14 @@ fn main() {
     {
         let _ = rt.block_on(tokio::signal::ctrl_c());
     }
-    drop(rt);
+    rt.shutdown_timeout(std::time::Duration::from_secs(1));
+    std::process::exit(0);
+}
+
+/// Arrêt de l'agent (après une mise à jour).
+pub fn quit() {
+    #[cfg(windows)]
+    tray::quit();
+    #[cfg(not(windows))]
+    std::process::exit(0);
 }

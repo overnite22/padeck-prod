@@ -50,6 +50,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/press", post(test_press))
         .route("/api/firewall", get(firewall_status).post(firewall_allow))
         .route("/api/discord", get(discord_status))
+        .route("/api/update", get(update_check).post(update_apply))
         .route("/api/discord/{action}", post(discord_action))
         .with_state(app)
 }
@@ -217,7 +218,7 @@ async fn info(peer: Peer, State(app): S) -> Response {
     let host = app.lock().config.host.clone();
     let host = if host.trim().is_empty() { lan_ip() } else { host.trim().to_string() };
     Json(json!({
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": crate::update::current(),
         "url": format!("http://{host}:{}/", app.port),
         "port": app.port,
         "dir": app.dir.display().to_string(),
@@ -424,4 +425,47 @@ async fn discord_action(peer: Peer, State(app): S, Path(action): Path<String>) -
     };
     let _ = app.dc_tx.send(cmd);
     StatusCode::NO_CONTENT.into_response()
+}
+
+static UPDATE_CACHE: std::sync::Mutex<Option<(std::time::Instant, crate::update::Check)>> = std::sync::Mutex::new(None);
+
+#[derive(Deserialize)]
+struct UpdateQ {
+    #[serde(default)]
+    force: bool,
+}
+
+async fn update_check(peer: Peer, Query(q): Query<UpdateQ>) -> Response {
+    guard!(peer);
+    if !q.force {
+        if let Some((t, c)) = UPDATE_CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            if t.elapsed() < std::time::Duration::from_secs(1800) {
+                return Json(c.clone()).into_response();
+            }
+        }
+    }
+    match tokio::task::spawn_blocking(crate::update::check).await {
+        Ok(Ok(c)) => {
+            *UPDATE_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), c.clone()));
+            Json(c).into_response()
+        }
+        Ok(Err(e)) => (StatusCode::BAD_GATEWAY, e).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn update_apply(peer: Peer) -> Response {
+    guard!(peer);
+    match tokio::task::spawn_blocking(crate::update::apply).await {
+        Ok(Ok(v)) => {
+            // On laisse partir la réponse puis on cède la place à la nouvelle version.
+            tokio::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                crate::quit();
+            });
+            Json(json!({ "version": v })).into_response()
+        }
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, e).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
 }

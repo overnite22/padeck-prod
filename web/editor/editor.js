@@ -602,3 +602,53 @@ $("dc-forget").onclick = async () => {
   await api("POST", "/api/discord/forget");
   setTimeout(refreshDiscord, 300);
 };
+
+// ---------- Mises à jour ----------
+
+async function checkUpdate(force) {
+  const box = $("update-banner");
+  let u;
+  try {
+    u = await api("GET", "/api/update" + (force ? "?force=1" : ""));
+  } catch (e) {
+    $("update-msg").textContent = e.message;
+    return;
+  }
+  $("cur-version").textContent = u.current;
+  $("update-msg").textContent = u.newer ? `version ${u.latest} disponible` : "à jour ✓";
+  if (!u.newer) { box.hidden = true; return; }
+  const notes = u.url ? h("a", { href: u.url, target: "_blank" }, "nouveautés") : null;
+  const btn = u.can_apply
+    ? h("button", { onclick: () => applyUpdate(u, btn) }, "Mettre à jour")
+    : h("a", { href: u.url, target: "_blank" }, "Télécharger");
+  box.replaceChildren(h("span", {}, `⬆ Padeck ${u.latest} est disponible (installée : ${u.current}).`), notes, btn);
+  box.hidden = false;
+}
+
+async function applyUpdate(u, btn) {
+  if (!confirm(`Installer Padeck ${u.latest} ? Padeck redémarre quelques secondes ; les téléphones se reconnectent tout seuls.`)) return;
+  btn.disabled = true;
+  btn.textContent = "Téléchargement…";
+  try {
+    await api("POST", "/api/update");
+  } catch (e) {
+    toast("Mise à jour impossible : " + e.message);
+    btn.disabled = false;
+    btn.textContent = "Mettre à jour";
+    return;
+  }
+  btn.textContent = "Redémarrage…";
+  // On attend que la nouvelle version réponde, puis on recharge l'éditeur.
+  for (let i = 0; i < 60; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    const info = await api("GET", "/api/info").catch(() => null);
+    if (info && info.version === u.latest) {
+      location.reload();
+      return;
+    }
+  }
+  toast("La nouvelle version ne répond pas encore : relance Padeck depuis le menu Démarrer.");
+}
+
+$("update-check").onclick = () => checkUpdate(true);
+checkUpdate(false);

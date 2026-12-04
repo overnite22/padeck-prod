@@ -64,6 +64,10 @@ Réglages → **Exporter le profil** produit un `.json` à envoyer ; l'autre fai
 - Les téléphones utilisent un jeton par appareil (stocké haché côté PC), obtenu via un code à usage unique (5 essais max).
 - Le trafic est en HTTP clair sur le réseau local : à réserver au réseau de la maison.
 
+## Mises à jour
+
+L'éditeur vérifie les nouvelles versions publiées sur GitHub et affiche une bannière ; le bouton **Mettre à jour** télécharge l'exe, vérifie son empreinte SHA-256, le remplace et redémarre Padeck (les téléphones se reconnectent seuls). Vérification manuelle : Réglages → Mises à jour.
+
 ## Données
 
 `%APPDATA%\Padeck\` : `config.json` (réglages, appareils), `profile.json` (pages et boutons), `icons\`, `padeck.log`.
@@ -80,5 +84,6 @@ Variables : `PADECK_DIR` (dossier de données). Le client (`web/client`) et l'é
 
 ## Feuille de route
 
+- Voicemod (si clé API développeur)
 - Spotify (titre en cours / pochette sur un bouton) et Twitch (marqueur, clip, chat)
 - Boîtier Raspberry Pi (écran tactile en kiosque, puis boutons physiques)

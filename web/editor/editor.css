@@ -112,3 +112,6 @@ label.check { display: flex; gap: 8px; align-items: center; font-size: 14px; col
 .status.connected { background: #052e16; color: #86efac; }
 .status.error { background: #450a0a; color: #fca5a5; }
 .status.authorizing, .status.connecting { background: #422006; color: #fde68a; }
+.banner.update { background: #1e1b4b; border-color: #4338ca; color: #c7d2fe; }
+.banner.update button { background: var(--accent); }
+.banner a { color: inherit; }

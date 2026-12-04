@@ -2,7 +2,20 @@
 
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, TranslateMessage, MSG};
+use std::sync::atomic::{AtomicU32, Ordering};
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, PostThreadMessageW, TranslateMessage, MSG, WM_QUIT};
+
+static MAIN_THREAD: AtomicU32 = AtomicU32::new(0);
+
+/// Termine proprement la boucle de messages (l'icône disparaît de la zone de notification).
+pub fn quit() {
+    let id = MAIN_THREAD.load(Ordering::SeqCst);
+    if id == 0 || unsafe { PostThreadMessageW(id, WM_QUIT, WPARAM(0), LPARAM(0)) }.is_err() {
+        std::process::exit(0);
+    }
+}
 
 pub fn run(editor_url: &str, data_dir: &std::path::Path) {
     let open_item = MenuItem::new("Ouvrir l'éditeur", true, None);
@@ -27,6 +40,7 @@ pub fn run(editor_url: &str, data_dir: &std::path::Path) {
         .build()
         .expect("zone de notification");
 
+    MAIN_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::SeqCst);
     let mut msg = MSG::default();
     loop {
         let r = unsafe { GetMessageW(&mut msg, None, 0, 0) };
@@ -53,7 +67,7 @@ pub fn run(editor_url: &str, data_dir: &std::path::Path) {
             } else if ev.id == log_item.id() {
                 let _ = open::that_detached(data_dir);
             } else if ev.id == quit_item.id() {
-                std::process::exit(0);
+                return;
             }
         }
     }
