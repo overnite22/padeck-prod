@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/editor/editor.css">
+<title>Padeck — éditeur</title>
+</head>
+<body>
+<nav class="top">
+  <img src="/icon.png" alt="" class="logo">
+  <b>Padeck</b>
+  <div class="tabs">
+    <button data-tab="deck" class="active">Deck</button>
+    <button data-tab="devices">Appareils</button>
+    <button data-tab="settings">Réglages</button>
+  </div>
+  <span id="save-state" class="muted"></span>
+  <span id="version" class="muted small"></span>
+</nav>
+<div id="fw-banner" class="banner" hidden></div>
+
+<section id="tab-deck" class="tab">
+  <aside class="pages">
+    <h3>Pages</h3>
+    <ul id="page-list"></ul>
+    <button id="page-add" class="ghost">+ Nouvelle page</button>
+    <div class="box">
+      <label>Nom de la page <input id="page-name" maxlength="40"></label>
+      <button id="page-del" class="danger ghost">Supprimer la page</button>
+    </div>
+    <div class="box">
+      <h4>Grille</h4>
+      <div class="row">
+        <label>Colonnes <input id="cols" type="number" min="1" max="12"></label>
+        <label>Lignes <input id="rows" type="number" min="1" max="10"></label>
+      </div>
+      <p class="small muted">Commune à toutes les pages.</p>
+    </div>
+  </aside>
+
+  <main class="preview">
+    <div id="grid"></div>
+    <p class="small muted center">Clic = modifier · glisser-déposer = déplacer/échanger · la première page est l'accueil</p>
+  </main>
+
+  <aside id="inspector" class="inspector"></aside>
+</section>
+
+<section id="tab-devices" class="tab narrow" hidden>
+  <h2>Appareils appairés</h2>
+  <p class="muted">Le téléphone doit être sur le même réseau que ce PC.</p>
+  <button id="pair-start">Appairer un appareil</button>
+  <div id="pair-box" class="pair" hidden>
+    <div id="pair-qr"></div>
+    <div>
+      <p>Scanne le QR code avec l'appareil photo de l'iPhone, ou ouvre <a id="pair-url" target="_blank"></a> et tape :</p>
+      <div id="pair-code" class="code"></div>
+      <p class="muted small">Valable encore <span id="pair-left"></span> · usage unique</p>
+    </div>
+  </div>
+  <table class="devices">
+    <thead><tr><th>Nom</th><th>Appairé le</th><th>Vu pour la dernière fois</th><th></th></tr></thead>
+    <tbody id="device-list"></tbody>
+  </table>
+</section>
+
+<section id="tab-settings" class="tab narrow" hidden>
+  <h2>Discord</h2>
+  <div class="row modes">
+    <label class="check"><input type="radio" name="dc-mode" value="rpc"> <span><b>Connexion directe</b> (recommandé) : pilote Discord et affiche l'état réel du micro</span></label>
+    <label class="check"><input type="radio" name="dc-mode" value="hotkey"> <span>Raccourcis clavier : sans configuration, mais sans retour d'état</span></label>
+  </div>
+
+  <div id="dc-rpc" class="box">
+    <div id="dc-status" class="status"></div>
+    <ol class="steps">
+      <li>Ouvre <a href="https://discord.com/developers/applications" target="_blank">discord.com/developers/applications</a> (connecté avec <b>ton</b> compte Discord) → <b>New Application</b> → nom « Padeck » → accepte les conditions.</li>
+      <li>Menu <b>OAuth2</b> → section <i>Redirects</i> → <b>Add Redirect</b> → <code id="dc-redirect">http://localhost</code> → <b>Save Changes</b>.</li>
+      <li>Toujours dans <b>OAuth2</b> : copie le <b>Client ID</b>, puis <b>Reset Secret</b> et copie le <b>Client Secret</b>. Colle les deux ci-dessous et enregistre.</li>
+      <li>Discord affiche une fenêtre « Padeck veut accéder à… » : clique <b>Autoriser</b>. C'est tout (une seule fois).</li>
+    </ol>
+    <div class="row">
+      <label>Client ID <input id="dc-id" inputmode="numeric" placeholder="123456789012345678"></label>
+      <label>Client Secret <input id="dc-secret" type="password" autocomplete="off"></label>
+    </div>
+    <p class="muted small">Le secret reste sur ce PC (dans <code>config.json</code>) et n'est jamais renvoyé à l'éditeur. Chaque pote crée sa propre appli : Discord n'ouvre cette connexion qu'au propriétaire de l'appli.</p>
+    <div class="row">
+      <button id="dc-reconnect" class="ghost">Reconnecter</button>
+      <button id="dc-forget" class="ghost danger">Oublier l'autorisation</button>
+    </div>
+  </div>
+
+  <div id="dc-hotkey" class="box">
+    <p class="muted">Dans Discord : <i>Paramètres → Raccourcis clavier → Ajouter un raccourci</i>, action « Activer/désactiver le micro », clique dans la case du raccourci et appuie sur le bouton <b>Micro</b> du téléphone. Pareil pour « Activer/désactiver le son » avec <b>Casque</b>. Les touches F13–F24 n'existent sur aucun clavier : pas de conflit.</p>
+  </div>
+  <div class="row">
+    <label>Raccourci micro (mode raccourcis) <input id="dc-mute" class="hotkey"></label>
+    <label>Raccourci casque (mode raccourcis) <input id="dc-deaf" class="hotkey"></label>
+  </div>
+
+  <h2>Réseau</h2>
+  <div class="row">
+    <label>Adresse annoncée dans le QR <input id="host" placeholder="auto"></label>
+    <label>Port <input id="port" type="number" min="1024" max="65535"></label>
+  </div>
+  <p class="muted small">Adresse du deck : <code id="client-url"></code>. Un changement de port demande de relancer Padeck.</p>
+
+  <h2>Windows</h2>
+  <label class="check"><input type="checkbox" id="autostart"> Lancer Padeck à l'ouverture de session</label>
+  <p class="muted small">Données : <code id="data-dir"></code></p>
+
+  <button id="settings-save">Enregistrer les réglages</button>
+  <span id="settings-msg" class="muted"></span>
+
+  <h2>Profil</h2>
+  <p class="muted">Pour partager ton deck avec les potes (les icônes importées ne sont pas incluses).</p>
+  <div class="row">
+    <button id="export" class="ghost">Exporter le profil</button>
+    <label class="ghost button">Importer un profil<input id="import" type="file" accept=".json,application/json" hidden></label>
+  </div>
+</section>
+
+<div id="toast" hidden></div>
+<script src="/editor/editor.js"></script>
+</body>
+</html>

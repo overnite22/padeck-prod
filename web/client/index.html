@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Padeck">
+<meta name="theme-color" content="#0b0f17">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/client/client.css">
+<title>Padeck</title>
+</head>
+<body>
+<div id="deck" hidden>
+  <header>
+    <button id="back" class="hdr-btn" hidden aria-label="Retour">‹</button>
+    <span id="title">Padeck</span>
+    <span id="status" class="dot" title="Connexion"></span>
+  </header>
+  <main id="grid"></main>
+</div>
+
+<div id="pairing" class="panel" hidden>
+  <img src="/icon.png" alt="" class="logo">
+  <h1>Padeck</h1>
+  <p>Sur le PC : icône Padeck → <b>Ouvrir l'éditeur</b> → <b>Appareils</b> → <b>Appairer</b>, puis scanne le QR code ou tape le code.</p>
+  <form id="pair-form">
+    <input id="pair-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="Code à 6 chiffres" autocomplete="one-time-code" required>
+    <input id="pair-name" maxlength="40" placeholder="Nom de cet appareil">
+    <button type="submit">Appairer</button>
+  </form>
+  <p id="pair-err" class="err"></p>
+</div>
+
+<div id="install" class="panel" hidden>
+  <img src="/icon.png" alt="" class="logo">
+  <h1>C'est appairé ✅</h1>
+  <p>Pour l'avoir comme une appli : bouton <b>Partager</b> <span class="share">⬆︎</span> de Safari → <b>Sur l'écran d'accueil</b>.</p>
+  <p class="small">Garde bien cette adresse : elle contient la clé de cet appareil.</p>
+  <button id="install-skip">Ouvrir le deck</button>
+</div>
+
+<div id="toast" hidden></div>
+<script src="/client/client.js"></script>
+</body>
+</html>

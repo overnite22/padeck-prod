@@ -1,0 +1,427 @@
+//! Serveur HTTP + WebSocket.
+//!
+//! - `/` : client deck (téléphone), authentifié par jeton d'appareil.
+//! - `/editor` et `/api/*` d'administration : uniquement depuis le PC lui-même (loopback).
+
+use crate::app::{lan_ip, App, Event};
+use crate::model::{Config, Profile};
+use axum::{
+    body::Bytes,
+    extract::{ws::Message, ws::WebSocket, ConnectInfo, Path, Query, State, WebSocketUpgrade},
+    http::{header, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{delete, get, post},
+    Json, Router,
+};
+use futures_util::{SinkExt, StreamExt};
+use rust_embed::Embed;
+use serde::Deserialize;
+use serde_json::json;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+#[derive(Embed)]
+#[folder = "web/"]
+struct Assets;
+
+type S = State<Arc<App>>;
+type Peer = ConnectInfo<SocketAddr>;
+
+pub fn router(app: Arc<App>) -> Router {
+    Router::new()
+        .route("/", get(|| async { asset("client/index.html".into()) }))
+        .route("/client/{*f}", get(|Path(f): Path<String>| async move { asset(format!("client/{f}")) }))
+        .route("/icon.png", get(icon_png))
+        .route("/icons/{name}", get(icon_file))
+        .route("/editor", get(editor_index))
+        .route("/editor/{*f}", get(editor_asset))
+        .route("/api/pair", post(pair))
+        .route("/api/me", get(me))
+        .route("/ws", get(ws))
+        // --- administration (loopback) ---
+        .route("/api/info", get(info))
+        .route("/api/profile", get(get_profile).put(put_profile))
+        .route("/api/settings", get(get_settings).put(put_settings))
+        .route("/api/pairing", post(start_pairing))
+        .route("/api/devices", get(devices))
+        .route("/api/devices/{id}", delete(revoke))
+        .route("/api/icons", get(list_icons))
+        .route("/api/icons/{name}", post(upload_icon).delete(delete_icon))
+        .route("/api/press", post(test_press))
+        .route("/api/firewall", get(firewall_status).post(firewall_allow))
+        .route("/api/discord", get(discord_status))
+        .route("/api/discord/{action}", post(discord_action))
+        .with_state(app)
+}
+
+fn local(peer: &SocketAddr) -> Result<(), Response> {
+    if peer.ip().is_loopback() {
+        Ok(())
+    } else {
+        Err((StatusCode::FORBIDDEN, "Réservé au PC où tourne Padeck (ouvrir via le menu de l'icône)").into_response())
+    }
+}
+
+macro_rules! guard {
+    ($peer:expr) => {
+        if let Err(r) = local(&$peer.0) {
+            return r;
+        }
+    };
+}
+
+fn asset(path: String) -> Response {
+    match Assets::get(&path) {
+        Some(f) => {
+            let mime = mime_guess::from_path(&path).first_or_octet_stream();
+            ([(header::CONTENT_TYPE, mime.as_ref().to_string()), (header::CACHE_CONTROL, "no-cache".into())], f.data)
+                .into_response()
+        }
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn editor_index(peer: Peer) -> Response {
+    guard!(peer);
+    asset("editor/index.html".into())
+}
+
+async fn editor_asset(peer: Peer, Path(f): Path<String>) -> Response {
+    guard!(peer);
+    asset(format!("editor/{f}"))
+}
+
+async fn icon_png() -> Response {
+    ([(header::CONTENT_TYPE, "image/png")], crate::icon::png(180)).into_response()
+}
+
+fn safe_name(n: &str) -> Option<String> {
+    let ok = !n.is_empty()
+        && n.len() <= 80
+        && !n.starts_with('.')
+        && n.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    let ext = n.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    (ok && ["png", "jpg", "jpeg", "gif", "webp", "svg"].contains(&ext.as_str())).then(|| n.to_string())
+}
+
+async fn icon_file(State(app): S, Path(name): Path<String>) -> Response {
+    let Some(n) = safe_name(&name) else { return StatusCode::NOT_FOUND.into_response() };
+    match tokio::fs::read(app.dir.join("icons").join(&n)).await {
+        Ok(data) => {
+            let mime = mime_guess::from_path(&n).first_or_octet_stream();
+            (
+                [
+                    (header::CONTENT_TYPE, mime.as_ref().to_string()),
+                    (header::CACHE_CONTROL, "max-age=3600".into()),
+                    // Un SVG importé ne doit pas pouvoir exécuter de script.
+                    (header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'".into()),
+                ],
+                data,
+            )
+                .into_response()
+        }
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+// ---------- Côté téléphone ----------
+
+#[derive(Deserialize)]
+struct PairReq {
+    code: String,
+    #[serde(default)]
+    name: String,
+}
+
+async fn pair(State(app): S, Json(r): Json<PairReq>) -> Response {
+    match app.pair(&r.code, &r.name) {
+        Ok(token) => Json(json!({ "token": token })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct TokenQ {
+    #[serde(default)]
+    token: String,
+}
+
+async fn me(State(app): S, Query(q): Query<TokenQ>) -> Response {
+    match app.auth(&q.token) {
+        Some((id, name)) => Json(json!({ "id": id, "name": name })).into_response(),
+        None => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
+async fn ws(State(app): S, Query(q): Query<TokenQ>, up: WebSocketUpgrade) -> Response {
+    let Some((id, name)) = app.auth(&q.token) else { return StatusCode::UNAUTHORIZED.into_response() };
+    up.on_upgrade(move |s| client_loop(app, s, id, name))
+}
+
+fn profile_msg(app: &App) -> String {
+    let p = app.lock().profile.clone();
+    json!({ "t": "profile", "profile": p, "states": app.states() }).to_string()
+}
+
+async fn client_loop(app: Arc<App>, socket: WebSocket, id: String, name: String) {
+    tracing::info!("appareil connecté : {name}");
+    let (mut tx, mut rx) = socket.split();
+    let mut events = app.tx.subscribe();
+    if tx.send(Message::Text(profile_msg(&app).into())).await.is_err() {
+        return;
+    }
+    let mut ping = tokio::time::interval(std::time::Duration::from_secs(20));
+    loop {
+        tokio::select! {
+            msg = rx.next() => {
+                let Some(Ok(msg)) = msg else { break };
+                let Message::Text(t) = msg else { continue };
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) else { continue };
+                if v["t"] == "press" {
+                    if let (Some(page), Some(idx)) = (v["page"].as_str(), v["idx"].as_u64()) {
+                        app.press(page, idx as u32, Some(id.clone()));
+                    }
+                }
+            }
+            ev = events.recv() => {
+                let out = match ev {
+                    Ok(Event::Profile) => profile_msg(&app),
+                    Ok(Event::State { key, on }) => json!({ "t": "state", "key": key, "on": on }).to_string(),
+                    Ok(Event::Toast { device, msg }) => {
+                        if device.as_ref().is_some_and(|d| *d != id) { continue }
+                        json!({ "t": "toast", "msg": msg }).to_string()
+                    }
+                    Ok(Event::Revoked { device }) => {
+                        if device != id { continue }
+                        let _ = tx.send(Message::Text(json!({ "t": "unpaired" }).to_string().into())).await;
+                        break;
+                    }
+                    // Retard : on renvoie tout l'état.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => profile_msg(&app),
+                    Err(_) => break,
+                };
+                if tx.send(Message::Text(out.into())).await.is_err() { break }
+            }
+            _ = ping.tick() => {
+                if tx.send(Message::Ping(Bytes::new())).await.is_err() { break }
+            }
+        }
+    }
+    tracing::info!("appareil déconnecté : {name}");
+}
+
+// ---------- Administration (loopback) ----------
+
+async fn info(peer: Peer, State(app): S) -> Response {
+    guard!(peer);
+    let host = app.lock().config.host.clone();
+    let host = if host.trim().is_empty() { lan_ip() } else { host.trim().to_string() };
+    Json(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "url": format!("http://{host}:{}/", app.port),
+        "port": app.port,
+        "dir": app.dir.display().to_string(),
+        "autostart": crate::autostart::enabled(),
+    }))
+    .into_response()
+}
+
+async fn get_profile(peer: Peer, State(app): S) -> Response {
+    guard!(peer);
+    Json(app.lock().profile.clone()).into_response()
+}
+
+async fn put_profile(peer: Peer, State(app): S, Json(p): Json<Profile>) -> Response {
+    guard!(peer);
+    if p.cols == 0 || p.rows == 0 || p.cols > 12 || p.rows > 10 {
+        return (StatusCode::BAD_REQUEST, "Grille invalide (1-12 colonnes, 1-10 lignes)").into_response();
+    }
+    if p.pages.is_empty() {
+        return (StatusCode::BAD_REQUEST, "Il faut au moins une page").into_response();
+    }
+    app.set_profile(p);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn get_settings(peer: Peer, State(app): S) -> Response {
+    guard!(peer);
+    let c = app.lock().config.clone();
+    let d = &c.discord;
+    // Le secret et les jetons ne sortent jamais de l'agent.
+    Json(json!({
+        "port": c.port,
+        "host": c.host,
+        "discord": {
+            "mode": d.mode,
+            "mute_hotkey": d.mute_hotkey,
+            "deafen_hotkey": d.deafen_hotkey,
+            "client_id": d.client_id,
+            "has_secret": !d.client_secret.is_empty(),
+            "authorized": !d.access_token.is_empty(),
+            "redirect_uri": crate::discord::REDIRECT_URI,
+        },
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct DiscordReq {
+    mode: String,
+    mute_hotkey: String,
+    deafen_hotkey: String,
+    #[serde(default)]
+    client_id: String,
+    /// Vide = garder le secret actuel.
+    #[serde(default)]
+    client_secret: String,
+}
+
+#[derive(Deserialize)]
+struct SettingsReq {
+    port: u16,
+    host: String,
+    discord: DiscordReq,
+    #[serde(default)]
+    autostart: Option<bool>,
+}
+
+async fn put_settings(peer: Peer, State(app): S, Json(s): Json<SettingsReq>) -> Response {
+    guard!(peer);
+    for k in [&s.discord.mute_hotkey, &s.discord.deafen_hotkey] {
+        if !k.trim().is_empty() {
+            if let Err(e) = crate::input::parse_combo(k) {
+                return (StatusCode::BAD_REQUEST, e).into_response();
+            }
+        }
+    }
+    if s.port < 1024 {
+        return (StatusCode::BAD_REQUEST, "Port invalide (1024-65535)").into_response();
+    }
+    if !["hotkey", "rpc"].contains(&s.discord.mode.as_str()) {
+        return (StatusCode::BAD_REQUEST, "Mode Discord invalide").into_response();
+    }
+    let id = s.discord.client_id.trim().to_string();
+    if !id.is_empty() && !id.chars().all(|c| c.is_ascii_digit()) {
+        return (StatusCode::BAD_REQUEST, "L'identifiant d'appli Discord est un nombre (Application ID)").into_response();
+    }
+    {
+        let mut g = app.lock();
+        let c: &mut Config = &mut g.config;
+        c.port = s.port;
+        c.host = s.host.trim().to_string();
+        let d = &mut c.discord;
+        if d.client_id != id || !s.discord.client_secret.trim().is_empty() {
+            // Autre appli ou autre secret : l'autorisation précédente ne vaut plus.
+            d.access_token.clear();
+            d.refresh_token.clear();
+            d.expires_at = 0;
+        }
+        d.mode = s.discord.mode;
+        d.mute_hotkey = s.discord.mute_hotkey.trim().to_string();
+        d.deafen_hotkey = s.discord.deafen_hotkey.trim().to_string();
+        d.client_id = id;
+        if !s.discord.client_secret.trim().is_empty() {
+            d.client_secret = s.discord.client_secret.trim().to_string();
+        }
+    }
+    app.save_config();
+    let _ = app.dc_tx.send(crate::discord::Cmd::Reconnect);
+    if let Some(on) = s.autostart {
+        if let Err(e) = crate::autostart::set(on) {
+            return (StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
+        }
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn start_pairing(peer: Peer, State(app): S) -> Response {
+    guard!(peer);
+    let code = app.start_pairing();
+    let host = app.lock().config.host.clone();
+    let host = if host.trim().is_empty() { lan_ip() } else { host.trim().to_string() };
+    let url = format!("http://{host}:{}/?pair={code}", app.port);
+    let svg = qrcode::QrCode::new(url.as_bytes())
+        .map(|q| q.render::<qrcode::render::svg::Color>().min_dimensions(240, 240).quiet_zone(true).build())
+        .unwrap_or_default();
+    Json(json!({ "code": code, "url": url, "svg": svg, "expires_in": app.pairing_remaining() })).into_response()
+}
+
+async fn devices(peer: Peer, State(app): S) -> Response {
+    guard!(peer);
+    Json(json!({ "devices": app.devices(), "pairing": app.pairing_remaining() })).into_response()
+}
+
+async fn revoke(peer: Peer, State(app): S, Path(id): Path<String>) -> Response {
+    guard!(peer);
+    if app.revoke(&id) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND }.into_response()
+}
+
+async fn list_icons(peer: Peer, State(app): S) -> Response {
+    guard!(peer);
+    Json(app.icons()).into_response()
+}
+
+async fn upload_icon(peer: Peer, State(app): S, Path(name): Path<String>, body: Bytes) -> Response {
+    guard!(peer);
+    let Some(n) = safe_name(&name) else {
+        return (StatusCode::BAD_REQUEST, "Nom de fichier invalide (png, jpg, gif, webp, svg)").into_response();
+    };
+    if body.len() > 2 * 1024 * 1024 {
+        return (StatusCode::PAYLOAD_TOO_LARGE, "Icône trop lourde (2 Mo max)").into_response();
+    }
+    match tokio::fs::write(app.dir.join("icons").join(&n), &body).await {
+        Ok(_) => Json(json!({ "name": n })).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn delete_icon(peer: Peer, State(app): S, Path(name): Path<String>) -> Response {
+    guard!(peer);
+    let Some(n) = safe_name(&name) else { return StatusCode::BAD_REQUEST.into_response() };
+    let _ = tokio::fs::remove_file(app.dir.join("icons").join(n)).await;
+    StatusCode::NO_CONTENT.into_response()
+}
+
+#[derive(Deserialize)]
+struct PressReq {
+    page: String,
+    idx: u32,
+}
+
+async fn test_press(peer: Peer, State(app): S, Json(r): Json<PressReq>) -> Response {
+    guard!(peer);
+    app.press(&r.page, r.idx, None);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn firewall_status(peer: Peer) -> Response {
+    guard!(peer);
+    let s = tokio::task::spawn_blocking(crate::firewall::status).await.unwrap_or_default();
+    Json(s).into_response()
+}
+
+async fn firewall_allow(peer: Peer, State(app): S) -> Response {
+    guard!(peer);
+    let port = app.port;
+    match tokio::task::spawn_blocking(move || crate::firewall::allow(port)).await {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, e).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn discord_status(peer: Peer, State(app): S) -> Response {
+    guard!(peer);
+    Json(app.discord_status()).into_response()
+}
+
+async fn discord_action(peer: Peer, State(app): S, Path(action): Path<String>) -> Response {
+    guard!(peer);
+    let cmd = match action.as_str() {
+        "reconnect" => crate::discord::Cmd::Reconnect,
+        "forget" => crate::discord::Cmd::Forget,
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    let _ = app.dc_tx.send(cmd);
+    StatusCode::NO_CONTENT.into_response()
+}
