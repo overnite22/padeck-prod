@@ -609,7 +609,7 @@ async function checkUpdate(force) {
   const box = $("update-banner");
   let u;
   try {
-    u = await api("GET", "/api/update" + (force ? "?force=1" : ""));
+    u = await api("GET", "/api/update" + (force ? "?force=true" : ""));
   } catch (e) {
     $("update-msg").textContent = e.message;
     return;

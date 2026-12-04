@@ -432,12 +432,13 @@ static UPDATE_CACHE: std::sync::Mutex<Option<(std::time::Instant, crate::update:
 #[derive(Deserialize)]
 struct UpdateQ {
     #[serde(default)]
-    force: bool,
+    force: String,
 }
 
 async fn update_check(peer: Peer, Query(q): Query<UpdateQ>) -> Response {
     guard!(peer);
-    if !q.force {
+    let force = !matches!(q.force.as_str(), "" | "0" | "false");
+    if !force {
         if let Some((t, c)) = UPDATE_CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             if t.elapsed() < std::time::Duration::from_secs(1800) {
                 return Json(c.clone()).into_response();
