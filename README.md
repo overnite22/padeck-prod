@@ -56,7 +56,22 @@ Le secret et les jetons restent dans `config.json` sur le PC ; l'éditeur ne les
 
 ### Voicemod
 
-Pages → **+ Page modèle… → Voicemod** crée une page prête (voix on/off, m'entendre, effets de fond, voix au hasard, 5 voix, 3 sons, stop) avec des raccourcis `ctrl+alt+f13` à `f24` et un dossier sur l'accueil. Dans Voicemod → Paramètres → Raccourcis, clique dans la case de chaque action puis appuie sur le bouton correspondant du téléphone (même principe pour les raccourcis des voix et des sons). Les boutons à bascule ne relisent pas l'état de Voicemod.
+Réglages → **Voicemod** : coche « Piloter Voicemod » et colle ta clé *Control API* (gratuite : formulaire sur <https://control-api.voicemod.net/getting-started/>, la clé arrive par e-mail ; chacun la sienne). Padeck récupère alors tes voix et tes sons : action **Voicemod** → *Choisir une voix* (avec son image), *Jouer un son*, changeur de voix / m'entendre / effets de fond / micro on-off, voix au hasard, arrêter les sons. Les boutons suivent l'état réel de Voicemod.
+
+Sans clé : **+ Page modèle… → Voicemod** crée une page en raccourcis clavier (`ctrl+alt+f13` à `f24`) à associer dans Voicemod → Paramètres → Raccourcis (pas de retour d'état).
+
+### Spotify
+
+- **Sans compte** : touches média + information en direct **Lecture en cours** (titre, artiste, pochette lus dans Windows : marche aussi avec YouTube, Deezer…).
+- **Compte connecté** (Spotify exige Premium pour le propriétaire de l'appli depuis 2026) : Réglages → Spotify, crée une appli sur <https://developer.spotify.com/dashboard> avec l'adresse de redirection affichée (`http://127.0.0.1:8787/spotify/callback`), colle le Client ID puis **Connecter Spotify**. Actions : j'aime, lecture/pause, suivant/précédent, aléatoire, répétition, lancer une playlist/album/titre (lien « Partager »). États relus toutes les 3 s.
+
+### OBS Studio
+
+OBS → Outils → **Paramètres du serveur WebSocket** → activer, puis copier le mot de passe dans Réglages → OBS. Actions : changer de scène, enregistrement (et pause), stream, caméra virtuelle, sauvegarder le replay, transition en mode studio, couper une source audio, afficher/masquer une source. Les boutons s'allument selon l'état réel (scène à l'antenne, REC, en direct…). **+ Page modèle… → OBS** crée un bouton par scène.
+
+### Informations en direct
+
+Sur n'importe quel bouton : **Information en direct** → processeur, mémoire, carte graphique, température GPU (NVIDIA), débit réseau, lecture en cours, heure, date. Jauge colorée, mise à jour chaque seconde. Modèle **Système et musique** prêt à l'emploi.
 
 ### Partager un deck entre potes
 
@@ -88,6 +103,6 @@ Variables : `PADECK_DIR` (dossier de données). Le client (`web/client`) et l'é
 
 ## Feuille de route
 
-- Voicemod via son API (état réel, liste des voix) si clé développeur
-- Spotify (titre en cours / pochette sur un bouton) et Twitch (marqueur, clip, chat)
+- Twitch (marqueur, clip, chat)
+- Changement de page automatique selon le jeu au premier plan
 - Boîtier Raspberry Pi (écran tactile en kiosque, puis boutons physiques)

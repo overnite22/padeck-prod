@@ -78,3 +78,17 @@ header {
   background: #1f2937; color: var(--fg); padding: 10px 16px; border-radius: 12px; max-width: 90vw;
   box-shadow: 0 6px 20px rgba(0,0,0,.5); font-size: 14px; z-index: 10;
 }
+
+.key.live { justify-content: center; gap: 1px; }
+.key .ico.small { font-size: min(5vmin, 30px); max-height: 30%; }
+.key .ico.small img { height: min(6vmin, 36px); }
+.key .val { font-size: min(5.2vmin, 30px); font-weight: 800; line-height: 1.1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.key .det { font-size: min(2.6vmin, 13px); opacity: .85; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.key .val.muted { opacity: .5; }
+.key.cover { background-size: cover !important; background-position: center; justify-content: flex-end; padding-bottom: 8px; }
+.key.media .val { font-size: min(3.2vmin, 17px); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-align: center; }
+.key.cover .val { font-size: min(3.2vmin, 17px); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-align: center; }
+.key .gauge { position: absolute; left: 10%; right: 10%; bottom: 8px; height: 5px; border-radius: 3px; background: rgba(255,255,255,.18); overflow: hidden; }
+.key .gauge span { display: block; height: 100%; background: #22c55e; transition: width .6s ease; }
+.key .gauge span.warm { background: #f59e0b; }
+.key .gauge span.hot { background: #ef4444; }

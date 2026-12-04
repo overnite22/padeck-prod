@@ -1,6 +1,6 @@
 [package]
 name = "padeck"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 description = "Stream deck perso : agent Windows + client web (iPhone) sur le réseau local"
 license = "MIT"
@@ -20,6 +20,7 @@ hex = "0.4"
 dirs = "6"
 png = "0.17"
 open = "5"
+tokio-tungstenite = "0.29"
 ureq = { version = "2", features = ["json"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt"] }
@@ -30,8 +31,15 @@ windows = { version = "0.61", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
     "Win32_System_Threading",
+    "Win32_System_Performance",
+    "Win32_System_SystemInformation",
+    "Win32_System_WinRT",
+    "Media_Control",
+    "Storage_Streams",
+    "Foundation",
 ] }
 tray-icon = "0.21"
+libloading = "0.8"
 
 [profile.release]
 lto = true

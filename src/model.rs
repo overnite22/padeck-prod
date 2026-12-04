@@ -14,11 +14,14 @@ pub struct Config {
     pub host: String,
     pub devices: Vec<Device>,
     pub discord: DiscordCfg,
+    pub voicemod: VoicemodCfg,
+    pub spotify: SpotifyCfg,
+    pub obs: ObsCfg,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { port: DEFAULT_PORT, host: String::new(), devices: Vec::new(), discord: DiscordCfg::default() }
+        Self { port: DEFAULT_PORT, host: String::new(), devices: Vec::new(), discord: DiscordCfg::default(), voicemod: VoicemodCfg::default(), spotify: SpotifyCfg::default(), obs: ObsCfg::default() }
     }
 }
 
@@ -59,6 +62,40 @@ impl DiscordCfg {
     pub fn rpc(&self) -> bool {
         self.mode == "rpc"
     }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ObsCfg {
+    pub enabled: bool,
+    pub host: String,
+    pub port: u16,
+    pub password: String,
+}
+
+impl Default for ObsCfg {
+    fn default() -> Self {
+        Self { enabled: false, host: "127.0.0.1".into(), port: 4455, password: String::new() }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SpotifyCfg {
+    pub enabled: bool,
+    /// Client ID de l'appli créée par l'utilisateur sur developer.spotify.com.
+    pub client_id: String,
+    pub access_token: String,
+    pub refresh_token: String,
+    pub expires_at: u64,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct VoicemodCfg {
+    pub enabled: bool,
+    /// Clé « Control API » obtenue auprès de Voicemod (personnelle).
+    pub client_key: String,
 }
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -113,6 +150,9 @@ pub struct Button {
     /// Bouton à deux états : chaque appui bascule, la face `on` s'affiche quand il est actif.
     pub toggle: bool,
     pub on: Option<Face>,
+    /// Information en direct affichée sur le bouton (cpu, ram, gpu, gpu_temp, net, media, time, date…).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub live: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -129,6 +169,19 @@ pub enum Action {
     Page { page: String },
     Back,
     Discord { op: String, #[serde(default, skip_serializing_if = "String::is_empty")] channel: String },
+    /// op : toggle_vc | toggle_hear | toggle_background | toggle_mute | random | voice | sound | stop_sounds
+    Voicemod { op: String, #[serde(default, skip_serializing_if = "String::is_empty")] id: String },
+    /// op : play_pause | next | prev | shuffle | repeat | like | play_uri
+    Spotify { op: String, #[serde(default, skip_serializing_if = "String::is_empty")] uri: String },
+    /// op : scene | record | pause_record | stream | virtualcam | replay_save | studio_transition | mute | source
+    Obs {
+        op: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
+        /// Scène de la source (op « source ») ; vide = scène en cours.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        scene: String,
+    },
     #[serde(other)]
     Unknown,
 }

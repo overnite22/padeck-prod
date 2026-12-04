@@ -30,6 +30,9 @@ const ACTIONS = {
   powershell: { label: "Script PowerShell", def: { script: "" } },
   delay: { label: "Pause (ms)", def: { ms: 200 } },
   discord: { label: "Discord", def: { op: "mute" } },
+  voicemod: { label: "Voicemod", def: { op: "toggle_vc" } },
+  spotify: { label: "Spotify", def: { op: "like" } },
+  obs: { label: "OBS", def: { op: "record" } },
   page: { label: "Aller à la page…", def: { page: "" } },
   back: { label: "Revenir à la page précédente", def: {} },
 };
@@ -149,7 +152,7 @@ function faceNodes(f) {
   const out = [];
   if (f.icon) {
     out.push(h("div", { class: "ico" },
-      f.icon.startsWith("img:") ? h("img", { src: "/icons/" + encodeURIComponent(f.icon.slice(4)), alt: "", draggable: false }) : f.icon));
+      iconSrc(f.icon) ? h("img", { src: iconSrc(f.icon), alt: "", draggable: false }) : f.icon));
   }
   if (f.label) out.push(h("div", { class: "lbl" }, f.label));
   return out;
@@ -187,7 +190,8 @@ function renderGrid() {
       cell.style.background = b.bg || "#1f2937";
       cell.style.color = b.fg || "#fff";
       cell.append(...faceNodes(b));
-      if (b.toggle) cell.append(h("span", { class: "badge", title: "Bouton à bascule" }, "⇄"));
+      if (b.live) cell.append(h("span", { class: "badge", title: "Information en direct" }, "● " + (LIVE[b.live] || b.live)));
+      else       if (b.toggle) cell.append(h("span", { class: "badge", title: "Bouton à bascule" }, "⇄"));
       else if ((b.actions || []).some((a) => a.type === "page")) cell.append(h("span", { class: "badge" }, "▸"));
     } else {
       cell.textContent = "+";
@@ -318,6 +322,66 @@ function actionEditor(b, a, i) {
     if (a.op === "leave" || a.op === "join") fields.push(h("p", { class: "small muted" }, "Nécessite la connexion directe (Réglages → Discord)."));
     else if (b.toggle) fields.push(h("p", { class: "small muted" }, "En connexion directe, l'état du bouton suit le vrai état de Discord."));
   }
+  if (t === "voicemod") {
+    const VM_OPS = {
+      toggle_vc: "Changeur de voix on/off", toggle_hear: "M'entendre on/off", toggle_background: "Effets de fond on/off",
+      toggle_mute: "Micro on/off", random: "Voix au hasard", voice: "Choisir une voix", sound: "Jouer un son", stop_sounds: "Arrêter les sons",
+    };
+    fields.push(field("Action", select(VM_OPS, a, "op", true)));
+    if (a.op === "voice" || a.op === "sound") {
+      const list = a.op === "voice" ? vmStatus.voices : vmStatus.sounds;
+      if (!list.length) {
+        fields.push(h("p", { class: "small muted" }, "Connecte Voicemod (Réglages) pour choisir dans la liste, ou colle l'identifiant :"));
+        fields.push(field("Identifiant", textInput(a, "id")));
+      } else {
+        const opts = Object.fromEntries(list.map((x) => [x.id, (x.favorite ? "★ " : "") + x.name]));
+        if (a.id && !opts[a.id]) opts[a.id] = a.id + " (introuvable)";
+        if (!a.id) a.id = list[0].id;
+        fields.push(field(a.op === "voice" ? "Voix" : "Son", select(opts, a, "id", true)));
+        if (a.op === "voice") {
+          const name = list.find((x) => x.id === a.id)?.name || a.id;
+          fields.push(h("button", { class: "ghost", onclick: () => {
+            Object.assign(b, { label: name, icon: "vm:" + a.id, toggle: true });
+            b.on = { label: name, icon: "vm:" + a.id, bg: "#16a34a", fg: "#ffffff" };
+            renderGrid(); renderInspector(); scheduleSave();
+          } }, "Utiliser le nom et l'image de cette voix"));
+        }
+      }
+    }
+    if (b.toggle && ["toggle_vc", "toggle_hear", "toggle_background", "toggle_mute", "voice"].includes(a.op)) {
+      fields.push(h("p", { class: "small muted" }, a.op === "voice" ? "Le bouton s'allume quand cette voix est active dans Voicemod." : "L'état du bouton suit Voicemod."));
+    }
+  }
+  if (t === "spotify") {
+    const SP_OPS = { like: "J'aime (titre en cours)", play_pause: "Lecture / pause", next: "Suivant", prev: "Précédent", shuffle: "Aléatoire on/off", repeat: "Répétition (off → playlist → titre)", play_uri: "Lancer une playlist / un album / un titre" };
+    fields.push(field("Action", select(SP_OPS, a, "op", true)));
+    if (a.op === "play_uri") fields.push(field("Lien Spotify (Partager → Copier le lien)", textInput(a, "uri", { placeholder: "https://open.spotify.com/playlist/…" })));
+    if (b.toggle && ["like", "shuffle", "play_pause", "repeat"].includes(a.op)) fields.push(h("p", { class: "small muted" }, "L'état du bouton suit Spotify (mise à jour toutes les 3 s)."));
+  }
+  if (t === "obs") {
+    const OBS_OPS = {
+      scene: "Changer de scène", record: "Enregistrement on/off", pause_record: "Pause de l'enregistrement", stream: "Stream on/off",
+      mute: "Couper une source audio", source: "Afficher / masquer une source", virtualcam: "Caméra virtuelle on/off",
+      replay_save: "Sauvegarder le replay", studio_transition: "Transition (mode studio)",
+    };
+    fields.push(field("Action", select(OBS_OPS, a, "op", true)));
+    const pick = (label, list, key, allowEmpty) => {
+      if (!list.length) return field(label + " (connecte OBS pour la liste)", textInput(a, key));
+      const opts = Object.fromEntries((allowEmpty ? [["", "Scène en cours"]] : []).concat(list.map((x) => [x, x])));
+      if (a[key] && !(a[key] in opts)) opts[a[key]] = a[key] + " (introuvable)";
+      if (!allowEmpty && !a[key]) a[key] = list[0];
+      return field(label, select(opts, a, key, true));
+    };
+    if (a.op === "scene") fields.push(pick("Scène", obsStatus.scenes, "name"));
+    if (a.op === "mute") fields.push(pick("Source audio", obsStatus.inputs, "name"));
+    if (a.op === "source") {
+      fields.push(pick("Scène", obsStatus.scenes, "scene", true));
+      fields.push(field("Nom de la source dans cette scène", textInput(a, "name")));
+    }
+    if (b.toggle && ["scene", "record", "pause_record", "stream", "mute", "source", "virtualcam"].includes(a.op)) {
+      fields.push(h("p", { class: "small muted" }, a.op === "scene" ? "Le bouton s'allume quand cette scène est à l'antenne." : "L'état du bouton suit OBS."));
+    }
+  }
   if (t === "page") {
     const opts = Object.fromEntries(profile.pages.filter((p) => p.id !== pageId).map((p) => [p.id, p.name || p.id]));
     if (!a.page || !opts[a.page]) a.page = Object.keys(opts)[0] || "";
@@ -367,6 +431,7 @@ function renderInspector() {
     return;
   }
   b.actions ||= [];
+  if (b.toggle && !b.on) b.on = { label: b.label, icon: b.icon, bg: "#dc2626", fg: "#ffffff" };
   const toggle = h("label", { class: "check" },
     h("input", { type: "checkbox", checked: !!b.toggle, onchange: (e) => {
       b.toggle = e.target.checked;
@@ -381,9 +446,12 @@ function renderInspector() {
         " ",
         h("button", { class: "ghost danger", onclick: () => { delete p.buttons[key]; renderGrid(); renderInspector(); scheduleSave(); } }, "Supprimer"))),
     faceEditor(b),
+    field("Information en direct", select(LIVE, b, "live", true)),
+    b.live === "gpu_temp" ? h("p", { class: "small muted" }, "Cartes NVIDIA uniquement.") : null,
+    b.live === "media" ? h("p", { class: "small muted" }, "Titre, artiste et pochette de ce qui joue sur le PC (Spotify, YouTube, Deezer…).") : null,
     toggle,
     b.toggle ? faceEditor(b.on, "Apparence quand actif") : null,
-    b.toggle ? h("p", { class: "small muted" }, "L'état bascule à chaque appui (sauf Discord en connexion directe, qui suit le vrai état).") : null,
+    b.toggle ? h("p", { class: "small muted" }, "L'état bascule à chaque appui, sauf pour les applis connectées (Discord, Voicemod, Spotify, OBS) : le bouton suit alors leur état réel.") : null,
     h("h4", {}, "Actions (exécutées dans l'ordre)"),
     b.actions.map((a, i) => actionEditor(b, a, i)),
     h("button", { class: "ghost", onclick: () => { b.actions.push({ type: "hotkey", keys: "" }); renderInspector(); scheduleSave(); } }, "+ Ajouter une action")].flat().filter(Boolean));
@@ -458,6 +526,20 @@ $("pair-start").onclick = async () => {
 
 async function loadSettings() {
   const [s, info] = await Promise.all([api("GET", "/api/settings"), api("GET", "/api/info")]);
+  $("obs-enabled").checked = s.obs.enabled;
+  $("obs-host").value = s.obs.host;
+  $("obs-port").value = s.obs.port;
+  $("obs-pass").value = "";
+  $("obs-pass").placeholder = s.obs.has_password ? "•••••••• (enregistré)" : "";
+  $("obs-box").hidden = !s.obs.enabled;
+  $("sp-enabled").checked = s.spotify.enabled;
+  $("sp-id").value = s.spotify.client_id;
+  $("sp-redirect").textContent = s.spotify.redirect_uri;
+  $("sp-box").hidden = !s.spotify.enabled;
+  $("vm-enabled").checked = s.voicemod.enabled;
+  $("vm-key").value = "";
+  $("vm-key").placeholder = s.voicemod.has_key ? "•••••••• (enregistrée — laisser vide pour la garder)" : "controlapi-…";
+  $("vm-box").hidden = !s.voicemod.enabled;
   const dc = s.discord;
   for (const r of document.querySelectorAll("[name=dc-mode]")) r.checked = r.value === dc.mode;
   $("dc-id").value = dc.client_id;
@@ -494,6 +576,9 @@ $("settings-save").onclick = async () => {
         client_id: $("dc-id").value.trim(),
         client_secret: $("dc-secret").value.trim(),
       },
+      voicemod: { enabled: $("vm-enabled").checked, client_key: $("vm-key").value.trim() },
+      spotify: { enabled: $("sp-enabled").checked, client_id: $("sp-id").value.trim() },
+      obs: { enabled: $("obs-enabled").checked, host: $("obs-host").value.trim(), port: parseInt($("obs-port").value) || 4455, password: $("obs-pass").value },
       autostart: $("autostart").checked,
     });
     $("settings-msg").textContent = "Enregistré ✓";
@@ -684,7 +769,7 @@ const TEMPLATES = {
 };
 
 $("tpl").onchange = (e) => {
-  const t = TEMPLATES[e.target.value];
+  const t = e.target.value === "voicemod" && vmStatus.state === "connected" ? voicemodApiTemplate() : e.target.value === "obs" ? obsTemplate() : TEMPLATES[e.target.value];
   e.target.value = "";
   if (!t) return;
   const id = uid(t.name);
@@ -705,3 +790,171 @@ $("tpl").onchange = (e) => {
   scheduleSave();
   alert(`Page « ${t.name} » ajoutée.\n\n${t.help}`);
 };
+
+function iconSrc(icon) {
+  if (icon.startsWith("img:")) return "/icons/" + encodeURIComponent(icon.slice(4));
+  if (icon.startsWith("vm:")) return "/vm/voice/" + encodeURIComponent(icon.slice(3)) + ".png";
+  return null;
+}
+
+// ---------- Voicemod ----------
+
+let vmStatus = { state: "off", voices: [], sounds: [] };
+async function refreshVoicemod() {
+  const s = await api("GET", "/api/voicemod").catch(() => null);
+  if (!s) return;
+  const listsChanged = s.voices.length !== vmStatus.voices.length || s.sounds.length !== vmStatus.sounds.length;
+  vmStatus = s;
+  const el = $("vm-status");
+  if (el) {
+    const labels = { off: "Désactivé", connecting: "Connexion…", connected: "Connecté", error: "Erreur" };
+    let txt = s.message || labels[s.state] || s.state;
+    if (s.state === "connected") {
+      const cur = s.voices.find((v) => v.id === s.voice)?.name || s.voice || "?";
+      txt += ` · voix : ${cur} · changeur ${s.voice_changer ? "ON" : "OFF"} · ${s.voices.length} voix, ${s.sounds.length} sons`;
+    }
+    el.textContent = txt;
+    el.className = "status " + s.state;
+  }
+  if (listsChanged && sel !== null && profile) renderInspector();
+}
+setInterval(refreshVoicemod, 2000);
+refreshVoicemod();
+$("vm-enabled").onchange = (e) => ($("vm-box").hidden = !e.target.checked);
+$("vm-reconnect").onclick = async () => { await api("POST", "/api/voicemod/reconnect"); setTimeout(refreshVoicemod, 400); };
+
+// Modèle Voicemod piloté par l'API : vraies voix (favorites d'abord) et vrais sons.
+function voicemodApiTemplate() {
+  const vm = (op, id) => [{ type: "voicemod", op, ...(id ? { id } : {}) }];
+  const voices = vmStatus.voices.slice(0, 5).map((v) =>
+    btn(v.name, "vm:" + v.id, "#4b5563", vm("voice", v.id), onFace(v.name, "vm:" + v.id, "#16a34a")));
+  const icons = ["📢", "🥁", "😂"];
+  const sounds = vmStatus.sounds.slice(0, 3).map((s, i) => btn(s.name.split(" · ").pop(), icons[i], "#b45309", vm("sound", s.id)));
+  return {
+    name: "Voicemod",
+    folder: TEMPLATES.voicemod.folder,
+    help: "Connecté à Voicemod : les boutons suivent l'état réel. Change les voix et les sons dans l'éditeur (action Voicemod → Choisir une voix / Jouer un son).",
+    buttons: [
+      btn("Retour", "↩️", "#374151", [{ type: "back" }]),
+      btn("Voix OFF", "🎭", "#4b5563", vm("toggle_vc"), onFace("Voix ON", "🎭", "#7c3aed")),
+      btn("M'entendre", "👂", "#4b5563", vm("toggle_hear"), onFace("Je m'entends", "👂", "#0e7490")),
+      btn("Effets fond", "🌫️", "#4b5563", vm("toggle_background"), onFace("Effets ON", "🌫️", "#0e7490")),
+      btn("Voix au hasard", "🎲", "#6d28d9", vm("random")),
+      ...voices,
+      ...sounds,
+      btn("Stop sons", "⏹", "#991b1b", vm("stop_sounds")),
+    ],
+  };
+}
+
+const LIVE = {
+  "": "Aucune", cpu: "Processeur (CPU)", ram: "Mémoire (RAM)", gpu: "Carte graphique (GPU)", gpu_temp: "Température GPU",
+  net: "Réseau (débit)", media: "Lecture en cours", time: "Heure", date: "Date",
+};
+
+TEMPLATES.systeme = {
+  name: "Système",
+  folder: btn("Système", "📈", "#0f766e", []),
+  help: "Les valeurs se mettent à jour toutes les secondes. « Lecture en cours » affiche ce qui joue sur le PC (Spotify, YouTube…).",
+  buttons: [
+    btn("Retour", "↩️", "#374151", [{ type: "back" }]),
+    btn("CPU", "🧠", "#1e3a8a", [], { live: "cpu" }),
+    btn("RAM", "💾", "#1e3a8a", [], { live: "ram" }),
+    btn("GPU", "🎮", "#1e3a8a", [], { live: "gpu" }),
+    btn("Temp. GPU", "🌡️", "#1e3a8a", [], { live: "gpu_temp" }),
+    btn("", "", "#111827", [{ type: "media", key: "play_pause" }], { live: "media" }),
+    btn("Précédent", "⏮", "#1f2937", [{ type: "media", key: "prev" }]),
+    btn("Lecture", "⏯", "#1f2937", [{ type: "media", key: "play_pause" }]),
+    btn("Suivant", "⏭", "#1f2937", [{ type: "media", key: "next" }]),
+    btn("Réseau", "🌐", "#1e3a8a", [], { live: "net" }),
+    btn("Heure", "", "#312e81", [], { live: "time" }),
+    btn("Date", "", "#312e81", [], { live: "date" }),
+    btn("Vol −", "🔉", "#1f2937", [{ type: "media", key: "vol_down" }]),
+    btn("Vol +", "🔊", "#1f2937", [{ type: "media", key: "vol_up" }]),
+  ],
+};
+
+// ---------- Spotify ----------
+
+async function refreshSpotify() {
+  if ($("tab-settings").hidden || $("sp-box").hidden) return;
+  const s = await api("GET", "/api/spotify").catch(() => null);
+  if (!s) return;
+  const labels = { off: "Désactivé (enregistre les réglages)", needs_login: "Pas encore connecté", connected: "Connecté", error: "Erreur" };
+  let txt = s.message || labels[s.state] || s.state;
+  if (s.state === "connected" && s.track) txt += ` · ${s.playing ? "▶" : "⏸"} ${s.track}${s.liked ? " ❤️" : ""}`;
+  $("sp-status").textContent = txt;
+  $("sp-status").className = "status " + (s.state === "needs_login" ? "authorizing" : s.state);
+}
+setInterval(refreshSpotify, 2000);
+$("sp-enabled").onchange = (e) => ($("sp-box").hidden = !e.target.checked);
+$("sp-login").onclick = async () => {
+  try {
+    // On enregistre d'abord (Client ID), puis on ouvre la page d'autorisation Spotify.
+    await $("settings-save").onclick();
+    const r = await api("POST", "/api/spotify/login");
+    window.open(r.url, "_blank");
+  } catch (e) { toast(e.message); }
+};
+$("sp-logout").onclick = async () => { await api("POST", "/api/spotify/logout"); refreshSpotify(); };
+
+TEMPLATES.spotify = {
+  name: "Spotify",
+  folder: btn("Spotify", "🎧", "#15803d", []),
+  help: "Connecte d'abord Spotify (Réglages → Spotify). Pour les boutons Playlist : clic → colle le lien « Partager » de ta playlist.",
+  buttons: [
+    btn("Retour", "↩️", "#374151", [{ type: "back" }]),
+    btn("", "", "#111827", [{ type: "spotify", op: "play_pause" }], { live: "media" }),
+    btn("J'aime", "🤍", "#374151", [{ type: "spotify", op: "like" }], onFace("Aimé", "💚", "#15803d")),
+    btn("Aléatoire", "🔀", "#374151", [{ type: "spotify", op: "shuffle" }], onFace("Aléatoire", "🔀", "#15803d")),
+    btn("Répéter", "🔁", "#374151", [{ type: "spotify", op: "repeat" }], onFace("Répéter", "🔁", "#15803d")),
+    btn("Précédent", "⏮", "#1f2937", [{ type: "spotify", op: "prev" }]),
+    btn("Pause", "▶️", "#1f2937", [{ type: "spotify", op: "play_pause" }], onFace("Lecture", "⏸", "#15803d")),
+    btn("Suivant", "⏭", "#1f2937", [{ type: "spotify", op: "next" }]),
+    btn("Playlist 1", "📀", "#166534", [{ type: "spotify", op: "play_uri", uri: "" }]),
+    btn("Playlist 2", "📀", "#166534", [{ type: "spotify", op: "play_uri", uri: "" }]),
+  ],
+};
+
+// ---------- OBS ----------
+
+let obsStatus = { state: "off", scenes: [], inputs: [] };
+async function refreshObs() {
+  const s = await api("GET", "/api/obs").catch(() => null);
+  if (!s) return;
+  const changed = s.scenes.length !== obsStatus.scenes.length || s.inputs.length !== obsStatus.inputs.length;
+  obsStatus = s;
+  const labels = { off: "Désactivé", connecting: "Connexion…", connected: "Connecté", error: "Erreur" };
+  let txt = s.message || labels[s.state] || s.state;
+  if (s.state === "connected") txt += ` · scène : ${s.scene} · ${s.recording ? "🔴 enregistrement" : "pas d'enregistrement"} · ${s.streaming ? "📡 en direct" : "hors antenne"}`;
+  $("obs-status").textContent = txt;
+  $("obs-status").className = "status " + s.state;
+  if (changed && sel !== null && profile) renderInspector();
+}
+setInterval(refreshObs, 2000);
+refreshObs();
+$("obs-enabled").onchange = (e) => ($("obs-box").hidden = !e.target.checked);
+$("obs-reconnect").onclick = async () => { await api("POST", "/api/obs/reconnect"); setTimeout(refreshObs, 500); };
+
+// Modèle OBS : un bouton par scène (si OBS est connecté) + enregistrement, stream, etc.
+function obsTemplate() {
+  const o = (op, extra = {}) => [{ type: "obs", op, ...extra }];
+  const scenes = obsStatus.scenes.slice(0, 6).map((s) => btn(s, "🎬", "#374151", o("scene", { name: s }), onFace(s, "🎬", "#dc2626")));
+  const mic = obsStatus.inputs.find((i) => /mic|micro/i.test(i)) || obsStatus.inputs[0];
+  return {
+    name: "OBS",
+    folder: btn("OBS", "🎥", "#1f2937", []),
+    help: scenes.length
+      ? "Les boutons suivent OBS en direct (scène à l'antenne, enregistrement, stream…)."
+      : "OBS n'est pas connecté : configure-le dans Réglages → OBS, puis ajoute des boutons « Changer de scène ».",
+    buttons: [
+      btn("Retour", "↩️", "#374151", [{ type: "back" }]),
+      btn("Enregistrer", "⏺", "#374151", o("record"), onFace("REC", "🔴", "#dc2626")),
+      btn("Pause REC", "⏸", "#374151", o("pause_record"), onFace("En pause", "⏸", "#d97706")),
+      btn("Stream", "📡", "#374151", o("stream"), onFace("EN DIRECT", "📡", "#dc2626")),
+      mic ? btn("Micro", "🎙️", "#374151", o("mute", { name: mic }), onFace("Micro coupé", "🔇", "#dc2626")) : btn("Caméra virt.", "📷", "#374151", o("virtualcam"), onFace("Caméra ON", "📷", "#16a34a")),
+      ...scenes,
+      btn("Replay", "💾", "#1e3a8a", o("replay_save")),
+    ],
+  };
+}

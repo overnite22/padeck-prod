@@ -14,6 +14,9 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub struct Ctx {
     pub discord: DiscordCfg,
     pub dc: tokio::sync::mpsc::UnboundedSender<Cmd>,
+    pub vm: tokio::sync::mpsc::UnboundedSender<crate::voicemod::Cmd>,
+    pub sp: std::sync::mpsc::Sender<crate::spotify::Cmd>,
+    pub obs: tokio::sync::mpsc::UnboundedSender<crate::obs::Cmd>,
     pub device: Option<String>,
 }
 
@@ -58,6 +61,30 @@ pub fn run(a: &Action, ctx: &Ctx) -> Result<(), String> {
                 return Err("Raccourci Discord non configuré (Réglages de l'éditeur)".into());
             }
             input::hotkey(keys)
+        }
+        Action::Voicemod { op, id } => {
+            if matches!(op.as_str(), "voice" | "sound") && id.trim().is_empty() {
+                return Err("Choisis la voix ou le son dans l'éditeur".into());
+            }
+            ctx.vm
+                .send(crate::voicemod::Cmd::Run { op: op.clone(), id: id.trim().to_string(), device: ctx.device.clone() })
+                .map_err(|_| "Module Voicemod arrêté".to_string())
+        }
+        Action::Spotify { op, uri } => {
+            if op == "play_uri" && uri.trim().is_empty() {
+                return Err("Colle le lien Spotify de la playlist dans l'éditeur".into());
+            }
+            ctx.sp
+                .send(crate::spotify::Cmd::Run { op: op.clone(), uri: uri.clone(), device: ctx.device.clone() })
+                .map_err(|_| "Module Spotify arrêté".to_string())
+        }
+        Action::Obs { op, name, scene } => {
+            if matches!(op.as_str(), "scene" | "mute" | "source") && name.trim().is_empty() {
+                return Err("Choisis la scène ou la source OBS dans l'éditeur".into());
+            }
+            ctx.obs
+                .send(crate::obs::Cmd::Run { op: op.clone(), name: name.clone(), scene: scene.clone(), device: ctx.device.clone() })
+                .map_err(|_| "Module OBS arrêté".to_string())
         }
         Action::Page { .. } | Action::Back | Action::Unknown => Ok(()),
     }

@@ -21,6 +21,8 @@ pub enum Event {
     /// Message affiché sur un appareil (None = tous).
     Toast { device: Option<String>, msg: String },
     Revoked { device: String },
+    /// Valeurs d'informations en direct qui ont changé.
+    Live(crate::live::Values),
 }
 
 pub struct Pairing {
@@ -44,6 +46,25 @@ pub struct App {
     pub discord: Mutex<crate::discord::Status>,
     pub dc_tx: tokio::sync::mpsc::UnboundedSender<crate::discord::Cmd>,
     pub dc_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<crate::discord::Cmd>>>,
+    pub voicemod: Mutex<crate::voicemod::Status>,
+    pub vm_tx: tokio::sync::mpsc::UnboundedSender<crate::voicemod::Cmd>,
+    pub vm_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<crate::voicemod::Cmd>>>,
+    /// Images des voix Voicemod déjà récupérées (PNG).
+    pub vm_bitmaps: Mutex<HashMap<String, Vec<u8>>>,
+    /// Dernières valeurs en direct (envoyées aux nouveaux clients).
+    pub live: Mutex<crate::live::Values>,
+    /// Pochette en cours (empreinte, PNG/JPEG).
+    pub cover: Mutex<(String, Vec<u8>)>,
+    pub spotify: Mutex<crate::spotify::Status>,
+    pub sp_tx: std::sync::mpsc::Sender<crate::spotify::Cmd>,
+    pub sp_rx: Mutex<Option<std::sync::mpsc::Receiver<crate::spotify::Cmd>>>,
+    /// Connexion Spotify en cours : (état, vérificateur PKCE).
+    pub spotify_pkce: Mutex<Option<(String, String)>>,
+    pub obs: Mutex<crate::obs::Status>,
+    pub obs_tx: tokio::sync::mpsc::UnboundedSender<crate::obs::Cmd>,
+    pub obs_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<crate::obs::Cmd>>>,
+    /// (scène, id d'élément) → nom de la source, pour décoder les événements OBS.
+    pub obs_item_ids: Mutex<HashMap<(String, i64), String>>,
 }
 
 pub fn now() -> u64 {
@@ -93,6 +114,9 @@ impl App {
         let profile: Profile = load_json(&dir.join("profile.json")).unwrap_or_else(default_profile);
         let (tx, _) = broadcast::channel(256);
         let (dc_tx, dc_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (vm_tx, vm_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (sp_tx, sp_rx) = std::sync::mpsc::channel();
+        let (obs_tx, obs_rx) = tokio::sync::mpsc::unbounded_channel();
         let app = App {
             port: config.port,
             dir,
@@ -101,6 +125,20 @@ impl App {
             discord: Mutex::new(Default::default()),
             dc_tx,
             dc_rx: Mutex::new(Some(dc_rx)),
+            voicemod: Mutex::new(Default::default()),
+            vm_tx,
+            vm_rx: Mutex::new(Some(vm_rx)),
+            vm_bitmaps: Mutex::new(HashMap::new()),
+            live: Mutex::new(Default::default()),
+            cover: Mutex::new(Default::default()),
+            spotify: Mutex::new(Default::default()),
+            sp_tx,
+            sp_rx: Mutex::new(Some(sp_rx)),
+            spotify_pkce: Mutex::new(None),
+            obs: Mutex::new(Default::default()),
+            obs_tx,
+            obs_rx: Mutex::new(Some(obs_rx)),
+            obs_item_ids: Mutex::new(HashMap::new()),
         };
         app.save_config();
         app.save_profile();
@@ -142,10 +180,9 @@ impl App {
             g.profile = p;
         }
         self.save_profile();
-        let st = self.discord_status();
-        if let (Some(m), Some(d)) = (st.mute, st.deaf) {
-            self.apply_discord_state(m, d);
-        }
+        self.refresh_synced();
+        // Nouveaux boutons OBS : on relit l'état de leurs sources.
+        let _ = self.obs_tx.send(crate::obs::Cmd::Run { op: "_refresh_buttons".into(), name: String::new(), scene: String::new(), device: None });
         self.emit(Event::Profile);
     }
 
@@ -253,9 +290,8 @@ impl App {
             };
             let discord = g.config.discord.clone();
             let mut new_state = None;
-            // En mode RPC, l'état du micro/casque vient de Discord lui-même.
-            let synced = discord.rpc()
-                && b.actions.iter().any(|a| matches!(a, Action::Discord { op, .. } if op == "mute" || op == "deafen"));
+            // Si une appli connectée fournit l'état (Discord, Voicemod…), on ne bascule pas localement.
+            let synced = b.actions.iter().any(|a| external(a, &g.config));
             if b.toggle && !synced {
                 let key = format!("{page}:{idx}");
                 let v = !g.states.get(&key).copied().unwrap_or(false);
@@ -268,7 +304,14 @@ impl App {
             self.emit(Event::State { key, on });
         }
         let app = self.clone();
-        let ctx = crate::actions::Ctx { discord, dc: self.dc_tx.clone(), device: device.clone() };
+        let ctx = crate::actions::Ctx {
+            discord,
+            dc: self.dc_tx.clone(),
+            vm: self.vm_tx.clone(),
+            sp: self.sp_tx.clone(),
+            obs: self.obs_tx.clone(),
+            device: device.clone(),
+        };
         tokio::task::spawn_blocking(move || {
             for a in &button.actions {
                 if let Err(e) = crate::actions::run(a, &ctx) {
@@ -284,8 +327,73 @@ impl App {
         self.discord.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// Aligne les boutons à bascule « Discord micro/casque » sur l'état réel de Discord.
-    pub fn apply_discord_state(&self, mute: bool, deaf: bool) {
+    pub fn obs_status(&self) -> crate::obs::Status {
+        self.obs.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Sources audio et éléments de scène utilisés par des boutons OBS.
+    pub fn obs_targets(&self) -> (Vec<String>, Vec<(String, String)>) {
+        let g = self.lock();
+        let (mut mutes, mut items) = (Vec::new(), Vec::new());
+        for a in g.profile.pages.iter().flat_map(|p| p.buttons.values()).flat_map(|b| b.actions.iter()) {
+            if let Action::Obs { op, name, scene } = a {
+                if op == "mute" && !name.is_empty() && !mutes.contains(name) {
+                    mutes.push(name.clone());
+                }
+                if op == "source" && !name.is_empty() && !scene.is_empty() && !items.contains(&(scene.clone(), name.clone())) {
+                    items.push((scene.clone(), name.clone()));
+                }
+            }
+        }
+        (mutes, items)
+    }
+
+    pub fn spotify_status(&self) -> crate::spotify::Status {
+        self.spotify.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Le profil contient-il des boutons Spotify (pour cadencer l'interrogation) ?
+    pub fn uses_spotify(&self) -> bool {
+        self.lock().profile.pages.iter().flat_map(|p| p.buttons.values()).any(|b| b.actions.iter().any(|a| matches!(a, Action::Spotify { .. })))
+    }
+
+    pub fn voicemod_status(&self) -> crate::voicemod::Status {
+        self.voicemod.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// État fourni par une appli connectée pour cette action (None = inconnu / non concerné).
+    fn external_value(&self, a: &Action, dc: &crate::discord::Status, vm: &crate::voicemod::Status, sp: &crate::spotify::Status) -> Option<bool> {
+        match a {
+            Action::Obs { .. } => crate::obs::value(a, &self.obs_status()),
+            Action::Spotify { op, .. } => match op.as_str() {
+                "like" => sp.liked,
+                "shuffle" => sp.shuffle,
+                "play_pause" => sp.playing,
+                "repeat" => sp.repeat.as_deref().map(|r| r != "off"),
+                _ => None,
+            },
+            Action::Discord { op, .. } => match op.as_str() {
+                "mute" => dc.mute,
+                "deafen" => dc.deaf,
+                _ => None,
+            },
+            Action::Voicemod { op, id } => match op.as_str() {
+                "toggle_vc" => vm.voice_changer,
+                "toggle_hear" => vm.hear,
+                "toggle_background" => vm.background,
+                "toggle_mute" => vm.mute,
+                "voice" if vm.state == "connected" && !vm.voice.is_empty() => Some(vm.voice == *id),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Aligne les boutons à bascule sur l'état réel des applis connectées.
+    pub fn refresh_synced(&self) {
+        let dc = self.discord_status();
+        let vm = self.voicemod_status();
+        let sp = self.spotify_status();
         let mut changes = Vec::new();
         {
             let mut g = self.lock();
@@ -295,14 +403,8 @@ impl App {
                     if !b.toggle {
                         continue;
                     }
-                    for a in &b.actions {
-                        if let Action::Discord { op, .. } = a {
-                            match op.as_str() {
-                                "mute" => keys.push((format!("{}:{k}", p.id), mute)),
-                                "deafen" => keys.push((format!("{}:{k}", p.id), deaf)),
-                                _ => {}
-                            }
-                        }
+                    if let Some(on) = b.actions.iter().find_map(|a| self.external_value(a, &dc, &vm, &sp)) {
+                        keys.push((format!("{}:{k}", p.id), on));
                     }
                 }
             }
@@ -336,4 +438,19 @@ pub fn lan_ip() -> String {
         })
         .map(|a| a.ip().to_string())
         .unwrap_or_else(|_| "127.0.0.1".into())
+}
+
+/// L'état de cette action est-il fourni par une appli connectée (pas de bascule locale) ?
+fn external(a: &Action, cfg: &Config) -> bool {
+    match a {
+        Action::Discord { op, .. } => cfg.discord.rpc() && (op == "mute" || op == "deafen"),
+        Action::Obs { op, .. } => {
+            cfg.obs.enabled && matches!(op.as_str(), "scene" | "record" | "pause_record" | "stream" | "virtualcam" | "mute" | "source")
+        }
+        Action::Spotify { op, .. } => cfg.spotify.enabled && matches!(op.as_str(), "like" | "shuffle" | "play_pause" | "repeat"),
+        Action::Voicemod { op, .. } => {
+            cfg.voicemod.enabled && matches!(op.as_str(), "toggle_vc" | "toggle_hear" | "toggle_background" | "toggle_mute" | "voice")
+        }
+        _ => false,
+    }
 }

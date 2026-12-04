@@ -237,7 +237,7 @@ fn handle_frame(app: &App, v: &Value) {
                 s.mute = Some(mute);
                 s.deaf = Some(deaf);
             }
-            app.apply_discord_state(mute, deaf);
+            app.refresh_synced();
         }
     }
 }

@@ -8,11 +8,15 @@ mod discord;
 mod firewall;
 mod icon;
 mod input;
+mod live;
 mod model;
+mod obs;
 mod server;
+mod spotify;
 #[cfg(windows)]
 mod tray;
 mod update;
+mod voicemod;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -81,6 +85,16 @@ fn main() {
     let rt = tokio::runtime::Runtime::new().expect("runtime");
     if let Some(rx) = app.dc_rx.lock().ok().and_then(|mut r| r.take()) {
         rt.spawn(discord::run(app.clone(), rx));
+    }
+    if let Some(rx) = app.vm_rx.lock().ok().and_then(|mut r| r.take()) {
+        rt.spawn(voicemod::run(app.clone(), rx));
+    }
+    if let Some(rx) = app.obs_rx.lock().ok().and_then(|mut r| r.take()) {
+        rt.spawn(obs::run(app.clone(), rx));
+    }
+    live::run(app.clone());
+    if let Some(rx) = app.sp_rx.lock().ok().and_then(|mut r| r.take()) {
+        spotify::run(app.clone(), rx);
     }
     let router = server::router(app.clone());
     rt.spawn(async move {

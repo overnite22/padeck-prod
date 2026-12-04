@@ -7,6 +7,7 @@ const params = new URLSearchParams(location.search);
 let token = params.get("t") || localStorage.getItem("padeck.token") || "";
 let profile = null;
 let states = {};
+let live = {};          // valeurs en direct envoyées par le PC
 let stack = [];          // pile des pages visitées
 let ws = null;
 let retry = 0;
@@ -120,9 +121,10 @@ function render() {
     if (face.icon) {
       const ico = document.createElement("div");
       ico.className = "ico";
-      if (face.icon.startsWith("img:")) {
+      const src = iconSrc(face.icon);
+      if (src) {
         const img = document.createElement("img");
-        img.src = "/icons/" + encodeURIComponent(face.icon.slice(4));
+        img.src = src;
         img.alt = "";
         img.draggable = false;
         ico.append(img);
@@ -138,6 +140,11 @@ function render() {
       el.append(l);
     }
     if (!face.icon) el.classList.add("only-label");
+    if (b.live) {
+      el.dataset.live = b.live;
+      el._face = face;
+      fillLive(el);
+    }
     if ((b.actions || []).some((a) => a.type === "page")) {
       const f = document.createElement("span");
       f.className = "folder";
@@ -205,10 +212,14 @@ function connect() {
     if (m.t === "profile") {
       profile = m.profile;
       states = m.states || {};
+      live = m.live || {};
       if (!stack.length) stack = [profile.pages[0]?.id];
       // Si la page affichée a été supprimée, on revient à l'accueil.
       if (!profile.pages.some((p) => p.id === stack[stack.length - 1])) stack = [profile.pages[0]?.id];
       render();
+    } else if (m.t === "live") {
+      Object.assign(live, m.values);
+      updateLive();
     } else if (m.t === "state") {
       states[m.key] = m.on;
       render();
@@ -279,3 +290,67 @@ async function boot() {
 }
 
 boot();
+
+// « img:fichier » = icône importée, « vm:id » = image d'une voix Voicemod.
+function iconSrc(icon) {
+  if (icon.startsWith("img:")) return "/icons/" + encodeURIComponent(icon.slice(4));
+  if (icon.startsWith("vm:")) return "/vm/voice/" + encodeURIComponent(icon.slice(3)) + ".png";
+  return null;
+}
+
+// ---------- Informations en direct ----------
+
+const JOURS = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
+const MOIS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+
+function liveValue(src) {
+  const d = new Date();
+  if (src === "time") return { text: d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }), detail: "" };
+  if (src === "date") return { text: `${JOURS[d.getDay()]} ${d.getDate()}`, detail: `${MOIS[d.getMonth()]} ${d.getFullYear()}` };
+  return live[src];
+}
+
+function fillLive(el) {
+  const v = liveValue(el.dataset.live);
+  const face = el._face || {};
+  el.replaceChildren();
+  el.classList.add("live");
+  el.classList.toggle("media", el.dataset.live === "media");
+  el.classList.remove("only-label", "cover");
+  el.style.backgroundImage = "";
+  if (!v) {
+    el.append(Object.assign(document.createElement("div"), { className: "val muted", textContent: "…" }));
+    if (face.label) el.append(Object.assign(document.createElement("div"), { className: "lbl", textContent: face.label }));
+    return;
+  }
+  if (v.img) {
+    el.classList.add("cover");
+    el.style.backgroundImage = `linear-gradient(rgba(0,0,0,.15), rgba(0,0,0,.75)), url("${v.img}")`;
+  } else if (face.icon) {
+    const ico = document.createElement("div");
+    ico.className = "ico small";
+    const src = iconSrc(face.icon);
+    if (src) ico.append(Object.assign(document.createElement("img"), { src, alt: "", draggable: false }));
+    else ico.textContent = face.icon;
+    el.append(ico);
+  }
+  el.append(Object.assign(document.createElement("div"), { className: "val", textContent: v.text }));
+  if (v.detail) el.append(Object.assign(document.createElement("div"), { className: "det", textContent: v.detail }));
+  if (face.label && !v.img) el.append(Object.assign(document.createElement("div"), { className: "lbl", textContent: face.label }));
+  if (v.pct != null) {
+    const g = document.createElement("div");
+    g.className = "gauge";
+    const bar = document.createElement("span");
+    bar.style.width = Math.max(2, Math.min(100, v.pct)) + "%";
+    bar.className = v.pct >= 85 ? "hot" : v.pct >= 60 ? "warm" : "";
+    g.append(bar);
+    el.append(g);
+  }
+}
+
+function updateLive() {
+  for (const el of document.querySelectorAll(".key[data-live]")) fillLive(el);
+}
+setInterval(() => {
+  for (const el of document.querySelectorAll('.key[data-live="time"], .key[data-live="date"]')) fillLive(el);
+}, 5000);

@@ -50,6 +50,17 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/press", post(test_press))
         .route("/api/firewall", get(firewall_status).post(firewall_allow))
         .route("/api/discord", get(discord_status))
+        .route("/api/voicemod", get(voicemod_status))
+        .route("/api/voicemod/reconnect", post(voicemod_reconnect))
+        .route("/vm/voice/{id}", get(voicemod_bitmap))
+        .route("/live/cover", get(live_cover))
+        .route("/api/live", get(live_values))
+        .route("/api/spotify", get(spotify_status))
+        .route("/api/obs", get(obs_status))
+        .route("/api/obs/reconnect", post(obs_reconnect))
+        .route("/api/spotify/login", post(spotify_login))
+        .route("/api/spotify/logout", post(spotify_logout))
+        .route("/spotify/callback", get(spotify_callback))
         .route("/api/update", get(update_check).post(update_apply))
         .route("/api/discord/{action}", post(discord_action))
         .with_state(app)
@@ -161,7 +172,8 @@ async fn ws(State(app): S, Query(q): Query<TokenQ>, up: WebSocketUpgrade) -> Res
 
 fn profile_msg(app: &App) -> String {
     let p = app.lock().profile.clone();
-    json!({ "t": "profile", "profile": p, "states": app.states() }).to_string()
+    let live = app.live.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    json!({ "t": "profile", "profile": p, "states": app.states(), "live": live }).to_string()
 }
 
 async fn client_loop(app: Arc<App>, socket: WebSocket, id: String, name: String) {
@@ -188,6 +200,7 @@ async fn client_loop(app: Arc<App>, socket: WebSocket, id: String, name: String)
                 let out = match ev {
                     Ok(Event::Profile) => profile_msg(&app),
                     Ok(Event::State { key, on }) => json!({ "t": "state", "key": key, "on": on }).to_string(),
+                    Ok(Event::Live(values)) => json!({ "t": "live", "values": values }).to_string(),
                     Ok(Event::Toast { device, msg }) => {
                         if device.as_ref().is_some_and(|d| *d != id) { continue }
                         json!({ "t": "toast", "msg": msg }).to_string()
@@ -261,6 +274,14 @@ async fn get_settings(peer: Peer, State(app): S) -> Response {
             "authorized": !d.access_token.is_empty(),
             "redirect_uri": crate::discord::REDIRECT_URI,
         },
+        "voicemod": { "enabled": c.voicemod.enabled, "has_key": !c.voicemod.client_key.is_empty() },
+        "obs": { "enabled": c.obs.enabled, "host": c.obs.host, "port": c.obs.port, "has_password": !c.obs.password.is_empty() },
+        "spotify": {
+            "enabled": c.spotify.enabled,
+            "client_id": c.spotify.client_id,
+            "authorized": !c.spotify.refresh_token.is_empty(),
+            "redirect_uri": crate::spotify::redirect_uri(app.port),
+        },
     }))
     .into_response()
 }
@@ -278,10 +299,43 @@ struct DiscordReq {
 }
 
 #[derive(Deserialize)]
+struct ObsReq {
+    enabled: bool,
+    #[serde(default)]
+    host: String,
+    #[serde(default)]
+    port: u16,
+    /// Vide = garder le mot de passe actuel.
+    #[serde(default)]
+    password: String,
+}
+
+#[derive(Deserialize)]
+struct SpotifyReq {
+    enabled: bool,
+    #[serde(default)]
+    client_id: String,
+}
+
+#[derive(Deserialize)]
+struct VoicemodReq {
+    enabled: bool,
+    /// Vide = garder la clé actuelle.
+    #[serde(default)]
+    client_key: String,
+}
+
+#[derive(Deserialize)]
 struct SettingsReq {
     port: u16,
     host: String,
     discord: DiscordReq,
+    #[serde(default)]
+    voicemod: Option<VoicemodReq>,
+    #[serde(default)]
+    spotify: Option<SpotifyReq>,
+    #[serde(default)]
+    obs: Option<ObsReq>,
     #[serde(default)]
     autostart: Option<bool>,
 }
@@ -326,6 +380,47 @@ async fn put_settings(peer: Peer, State(app): S, Json(s): Json<SettingsReq>) -> 
         }
     }
     app.save_config();
+    if let Some(v) = s.voicemod {
+        {
+            let mut g = app.lock();
+            g.config.voicemod.enabled = v.enabled;
+            if !v.client_key.trim().is_empty() {
+                g.config.voicemod.client_key = v.client_key.trim().to_string();
+            }
+        }
+        app.save_config();
+        let _ = app.vm_tx.send(crate::voicemod::Cmd::Reconnect);
+    }
+    if let Some(o) = s.obs {
+        {
+            let mut g = app.lock();
+            let c = &mut g.config.obs;
+            c.enabled = o.enabled;
+            c.host = if o.host.trim().is_empty() { "127.0.0.1".into() } else { o.host.trim().to_string() };
+            c.port = if o.port == 0 { 4455 } else { o.port };
+            if !o.password.is_empty() {
+                c.password = o.password;
+            }
+        }
+        app.save_config();
+        let _ = app.obs_tx.send(crate::obs::Cmd::Reconnect);
+    }
+    if let Some(sp) = s.spotify {
+        {
+            let mut g = app.lock();
+            let c = &mut g.config.spotify;
+            let id = sp.client_id.trim().to_string();
+            if c.client_id != id {
+                c.access_token.clear();
+                c.refresh_token.clear();
+                c.expires_at = 0;
+            }
+            c.enabled = sp.enabled;
+            c.client_id = id;
+        }
+        app.save_config();
+        let _ = app.sp_tx.send(crate::spotify::Cmd::Refresh);
+    }
     let _ = app.dc_tx.send(crate::discord::Cmd::Reconnect);
     if let Some(on) = s.autostart {
         if let Err(e) = crate::autostart::set(on) {
@@ -469,4 +564,125 @@ async fn update_apply(peer: Peer) -> Response {
         Ok(Err(e)) => (StatusCode::BAD_REQUEST, e).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
+}
+
+async fn voicemod_status(peer: Peer, State(app): S) -> Response {
+    guard!(peer);
+    Json(app.voicemod_status()).into_response()
+}
+
+async fn voicemod_reconnect(peer: Peer, State(app): S) -> Response {
+    guard!(peer);
+    let _ = app.vm_tx.send(crate::voicemod::Cmd::Reconnect);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// Image d'une voix Voicemod (icône de bouton), mise en cache après la première demande.
+async fn voicemod_bitmap(State(app): S, Path(id): Path<String>) -> Response {
+    let id = id.trim_end_matches(".png").to_string();
+    if id.is_empty() || id.len() > 100 {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let cached = app.vm_bitmaps.lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned();
+    let png = match cached {
+        Some(p) => Some(p),
+        None => {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let _ = app.vm_tx.send(crate::voicemod::Cmd::Bitmap { voice: id.clone(), reply: tx });
+            let p = tokio::time::timeout(std::time::Duration::from_secs(5), rx).await.ok().and_then(|r| r.ok()).flatten();
+            if let Some(p) = &p {
+                app.vm_bitmaps.lock().unwrap_or_else(|e| e.into_inner()).insert(id, p.clone());
+            }
+            p
+        }
+    };
+    match png {
+        Some(p) => ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "max-age=86400")], p).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Pochette du morceau en cours (l'URL change avec le morceau : cache long côté téléphone).
+async fn live_cover(State(app): S) -> Response {
+    let (_, data) = app.cover.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if data.is_empty() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let mime = if data.starts_with(&[0x89, b'P', b'N', b'G']) { "image/png" } else { "image/jpeg" };
+    ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "max-age=86400")], data).into_response()
+}
+
+async fn live_values(peer: Peer, State(app): S) -> Response {
+    guard!(peer);
+    Json(app.live.lock().unwrap_or_else(|e| e.into_inner()).clone()).into_response()
+}
+
+async fn spotify_status(peer: Peer, State(app): S) -> Response {
+    guard!(peer);
+    Json(app.spotify_status()).into_response()
+}
+
+async fn spotify_login(peer: Peer, State(app): S) -> Response {
+    guard!(peer);
+    match crate::spotify::login_url(&app) {
+        Ok(url) => Json(json!({ "url": url })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
+    }
+}
+
+async fn spotify_logout(peer: Peer, State(app): S) -> Response {
+    guard!(peer);
+    {
+        let mut g = app.lock();
+        let c = &mut g.config.spotify;
+        c.access_token.clear();
+        c.refresh_token.clear();
+        c.expires_at = 0;
+    }
+    app.save_config();
+    let _ = app.sp_tx.send(crate::spotify::Cmd::Refresh);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+#[derive(Deserialize)]
+struct CallbackQ {
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    error: String,
+}
+
+/// Page de retour de Spotify (ouverte dans le navigateur du PC).
+async fn spotify_callback(peer: Peer, State(app): S, Query(q): Query<CallbackQ>) -> Response {
+    guard!(peer);
+    let result = if !q.error.is_empty() {
+        Err(if q.error == "access_denied" { "Accès refusé dans Spotify".to_string() } else { format!("Spotify : {}", q.error) })
+    } else {
+        let a = app.clone();
+        tokio::task::spawn_blocking(move || crate::spotify::finish_login(&a, &q.code, &q.state)).await.unwrap_or_else(|e| Err(e.to_string()))
+    };
+    let (title, msg) = match &result {
+        Ok(()) => ("Spotify connecté ✅", "Tu peux fermer cet onglet et revenir à l'éditeur Padeck.".to_string()),
+        Err(e) => ("Connexion Spotify impossible", e.clone()),
+    };
+    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    axum::response::Html(format!(
+        "<!doctype html><meta charset=utf-8><title>Padeck</title><body style=\"font:16px system-ui;background:#0b0f17;color:#e5e7eb;display:grid;place-items:center;height:90vh\"><div style=\"text-align:center\"><h1>{}</h1><p>{}</p></div>",
+        esc(title),
+        esc(&msg)
+    ))
+    .into_response()
+}
+
+async fn obs_status(peer: Peer, State(app): S) -> Response {
+    guard!(peer);
+    Json(app.obs_status()).into_response()
+}
+
+async fn obs_reconnect(peer: Peer, State(app): S) -> Response {
+    guard!(peer);
+    let _ = app.obs_tx.send(crate::obs::Cmd::Reconnect);
+    StatusCode::NO_CONTENT.into_response()
 }

@@ -28,7 +28,7 @@
     <ul id="page-list"></ul>
     <button id="page-add" class="ghost">+ Nouvelle page</button>
     <div class="tpl-row">
-      <select id="tpl"><option value="">+ Page modèle…</option><option value="voicemod">Voicemod</option></select>
+      <select id="tpl"><option value="">+ Page modèle…</option><option value="voicemod">Voicemod</option><option value="systeme">Système et musique</option><option value="spotify">Spotify</option><option value="obs">OBS</option></select>
     </div>
     <div class="box">
       <label>Nom de la page <input id="page-name" maxlength="40"></label>
@@ -102,6 +102,48 @@
   <div class="row">
     <label>Raccourci micro (mode raccourcis) <input id="dc-mute" class="hotkey"></label>
     <label>Raccourci casque (mode raccourcis) <input id="dc-deaf" class="hotkey"></label>
+  </div>
+
+  <h2>Voicemod</h2>
+  <label class="check"><input type="checkbox" id="vm-enabled"> Piloter Voicemod directement (état réel, liste des voix et des sons)</label>
+  <div id="vm-box" class="box">
+    <div id="vm-status" class="status"></div>
+    <p class="muted">Il faut une clé « Control API » gratuite : formulaire sur <a href="https://control-api.voicemod.net/getting-started/" target="_blank">control-api.voicemod.net</a>, la clé arrive par e-mail. Chacun utilise la sienne.</p>
+    <div class="row">
+      <label>Clé Voicemod (clientKey) <input id="vm-key" type="password" autocomplete="off"></label>
+      <button id="vm-reconnect" class="ghost">Reconnecter</button>
+    </div>
+    <p class="muted small">La clé reste sur ce PC (dans <code>config.json</code>). Voicemod doit être ouvert ; Padeck s'y reconnecte tout seul.</p>
+  </div>
+
+  <h2>OBS Studio</h2>
+  <label class="check"><input type="checkbox" id="obs-enabled"> Piloter OBS (scènes, enregistrement, stream, sources)</label>
+  <div id="obs-box" class="box">
+    <div id="obs-status" class="status"></div>
+    <p class="muted">Dans OBS : <b>Outils → Paramètres du serveur WebSocket</b> → coche <i>Activer le serveur WebSocket</i> → <b>Afficher les infos de connexion</b> et copie le mot de passe ici.</p>
+    <div class="row">
+      <label>Adresse <input id="obs-host" placeholder="127.0.0.1"></label>
+      <label>Port <input id="obs-port" type="number" min="1" max="65535" placeholder="4455"></label>
+      <label>Mot de passe <input id="obs-pass" type="password" autocomplete="off"></label>
+      <button id="obs-reconnect" class="ghost">Reconnecter</button>
+    </div>
+  </div>
+
+  <h2>Spotify</h2>
+  <label class="check"><input type="checkbox" id="sp-enabled"> Connecter mon compte Spotify (j'aime, playlists, aléatoire, répétition)</label>
+  <div id="sp-box" class="box">
+    <div id="sp-status" class="status"></div>
+    <p class="muted">Spotify exige depuis 2026 un compte <b>Premium</b> pour le propriétaire de l'appli. Sans Premium, les touches média et « Lecture en cours » marchent quand même.</p>
+    <ol class="steps">
+      <li><a href="https://developer.spotify.com/dashboard" target="_blank">developer.spotify.com/dashboard</a> → <b>Create app</b> (nom « Padeck », coche <i>Web API</i>).</li>
+      <li>Dans <i>Redirect URIs</i>, ajoute exactement <code id="sp-redirect"></code> → <b>Save</b>.</li>
+      <li>Copie le <b>Client ID</b> ci-dessous, enregistre les réglages, puis clique <b>Connecter Spotify</b>.</li>
+    </ol>
+    <div class="row">
+      <label>Client ID <input id="sp-id" autocomplete="off"></label>
+      <button id="sp-login">Connecter Spotify</button>
+      <button id="sp-logout" class="ghost danger">Déconnecter</button>
+    </div>
   </div>
 
   <h2>Réseau</h2>
