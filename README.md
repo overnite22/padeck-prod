@@ -54,6 +54,10 @@ Le secret et les jetons restent dans `config.json` sur le PC ; l'éditeur ne les
 
 **Raccourcis clavier** : Discord → Paramètres → Raccourcis clavier → *Ajouter un raccourci* → « Activer/désactiver le micro », cliquer dans la case du raccourci puis appuyer sur le bouton **Micro** du téléphone. Même chose pour « Activer/désactiver le son » avec **Casque**. Par défaut `ctrl+shift+f13` / `ctrl+shift+f14` (aucun clavier physique n'a ces touches). Pas de retour d'état dans ce mode.
 
+### Voicemod
+
+Pages → **+ Page modèle… → Voicemod** crée une page prête (voix on/off, m'entendre, effets de fond, voix au hasard, 5 voix, 3 sons, stop) avec des raccourcis `ctrl+alt+f13` à `f24` et un dossier sur l'accueil. Dans Voicemod → Paramètres → Raccourcis, clique dans la case de chaque action puis appuie sur le bouton correspondant du téléphone (même principe pour les raccourcis des voix et des sons). Les boutons à bascule ne relisent pas l'état de Voicemod.
+
 ### Partager un deck entre potes
 
 Réglages → **Exporter le profil** produit un `.json` à envoyer ; l'autre fait **Importer un profil**. Les images importées ne sont pas incluses (les emojis, si).
@@ -84,6 +88,6 @@ Variables : `PADECK_DIR` (dossier de données). Le client (`web/client`) et l'é
 
 ## Feuille de route
 
-- Voicemod (si clé API développeur)
+- Voicemod via son API (état réel, liste des voix) si clé développeur
 - Spotify (titre en cours / pochette sur un bouton) et Twitch (marqueur, clip, chat)
 - Boîtier Raspberry Pi (écran tactile en kiosque, puis boutons physiques)

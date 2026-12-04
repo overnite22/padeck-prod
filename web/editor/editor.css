@@ -115,3 +115,4 @@ label.check { display: flex; gap: 8px; align-items: center; font-size: 14px; col
 .banner.update { background: #1e1b4b; border-color: #4338ca; color: #c7d2fe; }
 .banner.update button { background: var(--accent); }
 .banner a { color: inherit; }
+.tpl-row { margin-top: 8px; }

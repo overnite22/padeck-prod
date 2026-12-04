@@ -652,3 +652,56 @@ async function applyUpdate(u, btn) {
 
 $("update-check").onclick = () => checkUpdate(true);
 checkUpdate(false);
+
+// ---------- Pages modèles ----------
+
+const btn = (label, icon, bg, actions, extra = {}) => ({ label, icon, bg, fg: "#ffffff", actions, ...extra });
+const hk = (keys) => [{ type: "hotkey", keys }];
+const onFace = (label, icon, bg) => ({ toggle: true, on: { label, icon, bg, fg: "#ffffff" } });
+
+const TEMPLATES = {
+  voicemod: {
+    name: "Voicemod",
+    folder: btn("Voicemod", "🎭", "#7c3aed", []),
+    help: "Dans Voicemod : Paramètres → Raccourcis clavier. Pour chaque action, clique dans la case du raccourci puis appuie sur le bouton correspondant du téléphone (ou tape la combinaison affichée dans l'éditeur). Pour les voix et les sons : clic droit sur la voix/le son → raccourci, même principe.",
+    buttons: [
+      btn("Retour", "↩️", "#374151", [{ type: "back" }]),
+      btn("Voix OFF", "🎭", "#4b5563", hk("ctrl+alt+f13"), onFace("Voix ON", "🎭", "#7c3aed")),
+      btn("M'entendre", "👂", "#4b5563", hk("ctrl+alt+f14"), onFace("Je m'entends", "👂", "#0e7490")),
+      btn("Effets fond", "🌫️", "#4b5563", hk("ctrl+alt+f15"), onFace("Effets ON", "🌫️", "#0e7490")),
+      btn("Voix au hasard", "🎲", "#6d28d9", hk("ctrl+alt+f16")),
+      btn("Voix 1", "🤖", "#6d28d9", hk("ctrl+alt+f17")),
+      btn("Voix 2", "👹", "#6d28d9", hk("ctrl+alt+f18")),
+      btn("Voix 3", "🐿️", "#6d28d9", hk("ctrl+alt+f19")),
+      btn("Voix 4", "👽", "#6d28d9", hk("ctrl+alt+f20")),
+      btn("Voix 5", "🎅", "#6d28d9", hk("ctrl+alt+f21")),
+      btn("Son 1", "📢", "#b45309", hk("ctrl+alt+f22")),
+      btn("Son 2", "🥁", "#b45309", hk("ctrl+alt+f23")),
+      btn("Son 3", "😂", "#b45309", hk("ctrl+alt+f24")),
+      btn("Stop sons", "⏹", "#991b1b", hk("shift+alt+f13")),
+    ],
+  },
+};
+
+$("tpl").onchange = (e) => {
+  const t = TEMPLATES[e.target.value];
+  e.target.value = "";
+  if (!t) return;
+  const id = uid(t.name);
+  const buttons = {};
+  t.buttons.slice(0, profile.cols * profile.rows).forEach((b, i) => (buttons[String(i)] = structuredClone(b)));
+  profile.pages.push({ id, name: t.name, buttons });
+  // Bouton « dossier » sur la première case libre de l'accueil.
+  const home = profile.pages[0];
+  for (let i = 0; i < profile.cols * profile.rows; i++) {
+    if (!home.buttons[String(i)]) {
+      home.buttons[String(i)] = { ...structuredClone(t.folder), actions: [{ type: "page", page: id }] };
+      break;
+    }
+  }
+  pageId = id;
+  sel = null;
+  renderAll();
+  scheduleSave();
+  alert(`Page « ${t.name} » ajoutée.\n\n${t.help}`);
+};
