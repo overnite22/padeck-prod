@@ -1,6 +1,6 @@
 [package]
 name = "padeck"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2021"
 description = "Stream deck perso : agent Windows + client web (iPhone) sur le réseau local"
 license = "MIT"

@@ -769,6 +769,11 @@ const TEMPLATES = {
 };
 
 $("tpl").onchange = (e) => {
+  if (e.target.value === "deck") {
+    e.target.value = "";
+    buildFullDeck();
+    return;
+  }
   const t = e.target.value === "voicemod" && vmStatus.state === "connected" ? voicemodApiTemplate() : e.target.value === "obs" ? obsTemplate() : TEMPLATES[e.target.value];
   e.target.value = "";
   if (!t) return;
@@ -957,4 +962,87 @@ function obsTemplate() {
       btn("Replay", "💾", "#1e3a8a", o("replay_save")),
     ],
   };
+}
+
+// ---------- Deck complet ----------
+// Remplace tout le profil par un deck prêt à l'emploi, construit d'après les applis connectées.
+
+async function buildFullDeck() {
+  if (!confirm("Remplacer TOUT le deck par le « Deck complet » ?\n\nTon deck actuel sera d'abord téléchargé en sauvegarde (padeck-sauvegarde.json, réimportable via Réglages → Importer).")) return;
+  // Sauvegarde du deck actuel.
+  const blob = new Blob([JSON.stringify(profile, null, 2)], { type: "application/json" });
+  const a = h("a", { href: URL.createObjectURL(blob), download: "padeck-sauvegarde.json" });
+  a.click();
+  URL.revokeObjectURL(a.href);
+
+  const s = await api("GET", "/api/settings");
+  await Promise.all([refreshVoicemod(), refreshObs()]);
+  const rpc = s.discord.mode === "rpc";
+  const vmApi = s.voicemod.enabled && vmStatus.state === "connected";
+  const spotify = s.spotify.enabled;
+  const obs = s.obs.enabled;
+  const prof = { cols: 5, rows: 3, pages: [] };
+
+  const page = (id, tpl) => {
+    const buttons = {};
+    tpl.buttons.slice(0, 15).forEach((b, i) => (buttons[String(i)] = structuredClone(b)));
+    prof.pages.push({ id, name: tpl.name, buttons });
+  };
+  const folder = (label, icon, bg, id) => btn(label, icon, bg, [{ type: "page", page: id }]);
+  const media = (key) => [{ type: "media", key }];
+
+  // Accueil
+  const home = [
+    btn("Micro", "🎙️", "#5865f2", [{ type: "discord", op: "mute" }], onFace("Muet", "🔇", "#dc2626")),
+    btn("Casque", "🎧", "#5865f2", [{ type: "discord", op: "deafen" }], onFace("Sourdine", "🙉", "#dc2626")),
+    vmApi || s.voicemod.enabled
+      ? btn("Voix OFF", "🎭", "#4b5563", [{ type: "voicemod", op: "toggle_vc" }], onFace("Voix ON", "🎭", "#7c3aed"))
+      : btn("Voix OFF", "🎭", "#4b5563", hk("ctrl+alt+f13"), onFace("Voix ON", "🎭", "#7c3aed")),
+    btn("", "", "#111827", spotify ? [{ type: "spotify", op: "play_pause" }] : media("play_pause"), { live: "media" }),
+    btn("Heure", "", "#312e81", [], { live: "time" }),
+    btn("Précédent", "⏮", "#1f2937", media("prev")),
+    btn("Lecture", "⏯", "#1f2937", media("play_pause")),
+    btn("Suivant", "⏭", "#1f2937", media("next")),
+    btn("Vol −", "🔉", "#1f2937", media("vol_down")),
+    btn("Vol +", "🔊", "#1f2937", media("vol_up")),
+    folder("Voicemod", "🎭", "#7c3aed", "voicemod"),
+    spotify ? folder("Spotify", "🎧", "#15803d", "spotify") : btn("Capture", "✂️", "#0f766e", hk("win+shift+s")),
+    obs ? folder("OBS", "🎥", "#b91c1c", "obs") : btn("Muet PC", "🔇", "#1f2937", media("mute")),
+    folder("Système", "📈", "#0f766e", "systeme"),
+    folder("Outils", "🧰", "#374151", "outils"),
+  ];
+  page("main", { name: "Accueil", buttons: home });
+
+  // Pages
+  page("voicemod", vmApi ? voicemodApiTemplate() : TEMPLATES.voicemod);
+  if (spotify) page("spotify", TEMPLATES.spotify);
+  if (obs) page("obs", obsTemplate());
+  page("systeme", TEMPLATES.systeme);
+  const tools = [
+    btn("Retour", "↩️", "#374151", [{ type: "back" }]),
+    btn("Capture", "✂️", "#0f766e", hk("win+shift+s")),
+    btn("Explorateur", "📁", "#0369a1", hk("win+e")),
+    btn("Tâches", "📊", "#0369a1", hk("ctrl+shift+esc")),
+    btn("Bureau", "🖥️", "#0369a1", hk("win+d")),
+    btn("Calculatrice", "🧮", "#0369a1", [{ type: "launch", path: "calc.exe", args: "" }]),
+    btn("Bloc-notes", "📝", "#0369a1", [{ type: "launch", path: "notepad.exe", args: "" }]),
+    btn("Muet PC", "🔇", "#1f2937", media("mute")),
+    rpc ? btn("Quitter vocal", "📴", "#b91c1c", [{ type: "discord", op: "leave" }]) : null,
+    btn("Verrouiller", "🔒", "#b45309", hk("win+l")),
+  ].filter(Boolean);
+  page("outils", { name: "Outils", buttons: tools });
+
+  await api("PUT", "/api/profile", prof);
+  profile = await api("GET", "/api/profile");
+  pageId = profile.pages[0].id;
+  sel = null;
+  renderAll();
+  const missing = [];
+  if (!rpc) missing.push("Discord en connexion directe");
+  if (!vmApi) missing.push("Voicemod (API)");
+  if (!spotify) missing.push("Spotify");
+  if (!obs) missing.push("OBS");
+  alert("Deck complet installé ✅" + (missing.length
+    ? `\n\nPas connectés : ${missing.join(", ")}. Connecte-les dans Réglages puis relance « Deck complet » pour avoir leurs pages complètes.`
+    : "\n\nToutes tes applis sont branchées."));
 }

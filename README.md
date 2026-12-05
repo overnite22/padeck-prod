@@ -73,6 +73,10 @@ OBS → Outils → **Paramètres du serveur WebSocket** → activer, puis copier
 
 Sur n'importe quel bouton : **Information en direct** → processeur, mémoire, carte graphique, température GPU (NVIDIA), débit réseau, lecture en cours, heure, date. Jauge colorée, mise à jour chaque seconde. Modèle **Système et musique** prêt à l'emploi.
 
+### Deck complet
+
+Pages → **+ Page modèle… → ⭐ Deck complet** remplace tout le deck par une disposition prête à l'emploi (5 × 3) : micro et casque Discord, voix Voicemod on/off, lecture en cours, heure, contrôles média, puis des dossiers Voicemod, Spotify, OBS, Système et Outils. Les pages sont construites d'après les applis connectées (tes voix Voicemod, tes scènes OBS) ; le deck précédent est téléchargé en sauvegarde avant d'être remplacé.
+
 ### Partager un deck entre potes
 
 Réglages → **Exporter le profil** produit un `.json` à envoyer ; l'autre fait **Importer un profil**. Les images importées ne sont pas incluses (les emojis, si).
